@@ -23,10 +23,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '8.0.x'
 
@@ -54,7 +54,22 @@ jobs:
           -p:UseSharedCompilation=false -p:TreatWarningsAsErrors=true
 
       - name: Self test
-        run: dotnet run --project tests/GeZi.SelfTest/GeZi.SelfTest.csproj -c Release --no-build
+        run: |
+          dotnet run --project tests/GeZi.SelfTest/GeZi.SelfTest.csproj -c Release --no-build > selftest.log 2>&1
+          $code = $LASTEXITCODE
+          # 把失败断言回显成 GitHub 注解：日志正文要登录才能看，注解是公开的，
+          # 这样 CI 红了能直接看出是哪一条断言挂了，不用本地瞎猜。
+          function Emit-Annotation([string]$msg) {
+            $safe = $msg -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+            "::error title=Self test::$safe"
+          }
+          $fails = @(Get-Content selftest.log | Select-String -Pattern '^FAIL|^SELFTEST_FAILED|Unhandled exception')
+          if ($fails.Count -eq 0) {
+            Emit-Annotation ("no FAIL line found; tail: " + ((Get-Content selftest.log -Tail 5) -join ' | '))
+          } else {
+            $fails | Select-Object -First 15 | ForEach-Object { Emit-Annotation $_.Line }
+          }
+          exit $code
 
       - name: Package (LICENSE / SHA256 / SBOM / PDB)
         # runner 的控制台默认不是 UTF-8，脚本里的中文日志会撞 UnicodeEncodeError。
