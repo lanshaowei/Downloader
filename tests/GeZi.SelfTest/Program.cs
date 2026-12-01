@@ -3826,15 +3826,33 @@ namespace GeZi.SelfTest
 
         /// <summary>
         /// 磁盘介质探测：固态/机械自动识别 + 推荐落盘策略。
-        /// 本机是 NVMe 固态，所以能直接断言「探测到 SSD」；
-        /// 机械盘分支只能靠逻辑保证（没有机械盘可测，这点必须写清楚，不许说成已验证）。
+        /// <para>
+        /// 🚨 2026-12-01：原先这里断言「C: 一定探测得到 SSD」—— 那是**机器环境事实**，
+        /// 不是代码不变量。CI 的 runner 是虚拟盘，不支持
+        /// IOCTL_STORAGE_QUERY_PROPERTY 的 StorageDeviceSeekPenaltyProperty，
+        /// 探测返回 Unknown ⇒ 断言失败、CI 恒红（2026-12-01 在 GitHub Actions 上实测）。
+        /// 现在改成：探测得到就记 PASS，探测不到就记 SKIP（这是合法结果 ——
+        /// DiskMedia 本身就写明「探测失败一律返回 Unknown，调用方应保守地退回顺序写」），
+        /// 另外补一条与硬件无关的不变量断言。
+        /// 机械盘分支仍然只能靠逻辑保证（没有机械盘可测，这点必须写清楚，不许说成已验证）。
+        /// </para>
         /// </summary>
         private static void TestDiskMedia()
         {
-            // 1) 盘符探测：本机 C: 是 NVMe 固态，应返回 Ssd
+            // 1) 盘符探测：探测得到就断言合法；探测不到（虚拟盘/网络盘）是合法结果，记 SKIP
             DiskMediaKind c = DiskMedia.DetectForDrive('C');
-            Check("disk.c_detected", c != DiskMediaKind.Unknown,
-                "C: 探测结果=" + c);
+            if (c == DiskMediaKind.Unknown)
+            {
+                Console.WriteLine("SKIP disk.c_detected（探测不到磁盘介质，实际=Unknown；虚拟盘/网络盘属正常）");
+            }
+            else
+            {
+                Check("disk.c_detected", true, "C: 探测结果=" + c);
+            }
+            // 与硬件无关的不变量：结论必须落在合法枚举内
+            Check("disk.kind_valid",
+                c == DiskMediaKind.Unknown || c == DiskMediaKind.Ssd || c == DiskMediaKind.Hdd,
+                "kind=" + c);
 
             // 2) 路径探测与盘符探测必须一致（走的是同一套缓存）
             string probePath = Path.Combine("C:" + Path.DirectorySeparatorChar,
@@ -3852,7 +3870,7 @@ namespace GeZi.SelfTest
             }
             else
             {
-                // 探测不到 SSD 时这条不算失败，只记录实际值
+                // 探测不到 SSD 时这条不算失败，只记录实际值（CI 的虚拟盘就走这条分支）
                 Console.WriteLine("SKIP disk.ssd_recommends_shared（本机非固态，实际=" + c + "）");
             }
 
