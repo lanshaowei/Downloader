@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -359,6 +360,9 @@ namespace GeZi
                 try
                 {
                     UcCookieBox.Text = _settings.UcCookie ?? "";
+                    // 百度（2026-11-30）：BDUSS Cookie 同样要能回填到输入框，
+                    // 否则用户在设置页看到的输入框是空的，会以为凭证没存住。
+                    BaiduCookieBox.Text = _settings.BaiduCookie ?? "";
                     // 回填：优先可续期的 refresh_token；只有短期令牌时带 at: 前缀显示，
                     // 让用户一眼看出"这条两小时后会失效"，而不是以为永久有效。
                     AliyunTokenBox.Text = !string.IsNullOrEmpty(_settings.AliyunRefreshToken)
@@ -400,18 +404,21 @@ namespace GeZi
 
 
         /// <summary>
-        /// 2026-11-05：「四网盘分别设置」弹窗。
+        /// 2026-11-05：「各家网盘分别设置」弹窗。
         ///
         /// <para>
         /// 🚨 2026-11-07：设置页的全局并发下拉已删，这里成了唯一的连接数设置入口。
         /// 每家一个下拉，**直接显示当前生效的连接数**（没有「跟随全局」占位项）：
         /// 没单独改过就显示按各家上限取好的默认值，改过就显示改过的值。
         /// 选完立刻写进 Settings、走 <see cref="ApplySettings"/> 落盘并重建调度器，与其它设置项同一条路径。
-        /// 「恢复默认」把四家重置为 <c>DefaultThreadsFor</c> 的默认值。
+        /// 「恢复默认」把各家重置为 <c>DefaultThreadsFor</c> 的默认值。
         /// </para>
         /// <para>
         /// ⚠️ 服务端硬上限（迅雷 16 / 阿里 64 / UC 256）由 <c>ThreadsFor</c> 保留，
         /// 这里只是让用户能**调低**或按网盘区分，不能突破阈值搞挂下载。
+        /// </para>
+        /// <para>
+        /// 2026-11-30：新增百度（第五家），行数 +1 ⇒ 弹窗高度 350 → 400（否则底部按钮被挤出去）。
         /// </para>
         /// </summary>
         private void OnPerPanThreadsClick(object sender, RoutedEventArgs e)
@@ -423,7 +430,7 @@ namespace GeZi
             var dlg = new Window
             {
                 Owner = this,
-                Title = "四网盘连接数",
+                Title = "各家网盘连接数",
                 ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
             };
@@ -439,7 +446,9 @@ namespace GeZi
             //   + btns(32 + 上距 14) + 下边距 20 ≈ 305。
             //   370 时底部多出约 25px 死白。收到 350（可用 310）留 5px 呼吸，刚好不挡也不空。
             //   ⚠️ 前提：hint 必须**单行**（两行会撑高 19px、又会挡按钮），所以下方文字已缩短。
-            DialogChrome.StyleWindow(dlg, 460, 350);
+            // 🚨 2026-11-30 加了百度（第五家）：多一行 = 多 48px（行高 34 + 行距 14），
+            //   350 会把底部按钮行挤出去 → 高度 350 → 400（可用 360，多 48）。
+            DialogChrome.StyleWindow(dlg, 460, 400);
 
             var root = DialogChrome.DialogRoot();
             // 🚨 2026-11-08 修「标题画两遍」：`StyleWindow` 的窗口标题已经画在自绘标题栏里，
@@ -466,6 +475,8 @@ namespace GeZi
             AddPerPanRow(rows, boxes, presets, PanKind.Uc, "UC 网盘", "单 IP 总带宽约 7~8 MB/s");
             AddPerPanRow(rows, boxes, presets, PanKind.Aliyun, "阿里云盘", "单 IP 约 2.5 MB/s 硬限速");
             AddPerPanRow(rows, boxes, presets, PanKind.Xunlei, "迅雷云盘", "超过 16 条会大面积 503");
+            // 百度（2026-11-30）：免费账号直链限速，多连接无收益；会员账号可适当调高。
+            AddPerPanRow(rows, boxes, presets, PanKind.Baidu, "百度网盘", "免费账号直链限速，多连接无收益；会员账号可适当调高");
 
             var card = DialogChrome.Card(rows);
             Grid.SetRow(card, 1);
@@ -479,7 +490,7 @@ namespace GeZi
                 kv.Value.SelectedIndex = PresetIndexIn(presets, ThreadsFor(kv.Key));
 
             var resetBtn = DialogChrome.SecondaryButton("恢复默认");
-            resetBtn.ToolTip = "把四家网盘的连接数恢复成按各家上限取好的默认值";
+            resetBtn.ToolTip = "把各家网盘的连接数恢复成按各家上限取好的默认值";
             var okBtn = DialogChrome.PrimaryButton("完成");
             okBtn.MinWidth = 96;
 
@@ -581,6 +592,7 @@ namespace GeZi
                 case PanKind.Uc: _settings.ThreadsUc = value; break;
                 case PanKind.Aliyun: _settings.ThreadsAliyun = value; break;
                 case PanKind.Xunlei: _settings.ThreadsXunlei = value; break;
+                case PanKind.Baidu: _settings.ThreadsBaidu = value; break;
                 default: _settings.ThreadsQuark = value; break;
             }
             ApplySettings();
@@ -629,6 +641,9 @@ namespace GeZi
             if (_settings.ThreadsUc > ceiling) { _settings.ThreadsUc = ceiling; clamped = true; }
             if (_settings.ThreadsAliyun > ceiling) { _settings.ThreadsAliyun = ceiling; clamped = true; }
             if (_settings.ThreadsXunlei > ceiling) { _settings.ThreadsXunlei = ceiling; clamped = true; }
+            // 百度（2026-11-30）：同样要跟着天花板夹 —— 否则切到「标准」档时，
+            // 百度还能跑着用户之前配的高并发，界面上的档位就形同虚设。
+            if (_settings.ThreadsBaidu > ceiling) { _settings.ThreadsBaidu = ceiling; clamped = true; }
 
             // 🚨 不回写 _settings.Threads（2026-11-07 红线）：它只是「未单独配置」时的回落基准，
             //    被 SpeedTier 的 ceiling 通过 MaxParallelFor 再夹一道就够了。
@@ -823,6 +838,8 @@ namespace GeZi
                 try
                 {
                     _settings.UcCookie = (UcCookieBox.Text ?? "").Trim();
+                    // 百度：整串 Cookie（含 BDUSS）。落盘时由 SettingsStore 统一 DPAPI 加密。
+                    _settings.BaiduCookie = (BaiduCookieBox.Text ?? "").Trim();
                     {
                         // 允许用户在框里贴 at:… （短期令牌）或 rt:… / 裸 refresh_token。
                         string aliRaw = (AliyunTokenBox.Text ?? "").Trim();
@@ -853,9 +870,10 @@ namespace GeZi
                 // 🚨 2026-11-07：日志改用**各网盘实际生效值**，不再报那个已被删除的全局值。
                 //    这样用户改完设置看日志就能直接核对「我设的到底生效没有」。
                 Log(string.Format(
-                    "设置已生效（并发：夸克 {0} / UC {1} / 阿里 {2} / 迅雷 {3} 路，同时下载 {4} 个）",
+                    "设置已生效（并发：夸克 {0} / UC {1} / 阿里 {2} / 迅雷 {3} / 百度 {4} 路，同时下载 {5} 个）",
                     ThreadsFor(PanKind.Quark), ThreadsFor(PanKind.Uc),
-                    ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei), conc));
+                    ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei),
+                    ThreadsFor(PanKind.Baidu), conc));
             }
             catch (Exception ex)
             {

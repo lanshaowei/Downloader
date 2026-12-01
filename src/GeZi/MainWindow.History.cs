@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -282,8 +283,10 @@ namespace GeZi
                 //   现在改成**全量探测**：面板打开就把所有历史都探一遍，
                 //   探到的结论落盘（ShareHistoryEntry.Validity），
                 //   之后滚动铺出行时 MakeHistoryRow 会直接读 Validity==2 显示「已失效」。
-                // 只探我们真的能构造出客户端的四家；别的（将来新增的）宁可不显示标签。
-                if (it.PanKind < (int)PanKind.Quark || it.PanKind > (int)PanKind.Xunlei) continue;
+                // 只探我们真的能构造出客户端的几家；别的（将来新增的）宁可不显示标签。
+                // ⚠️ 上界必须是**百度**（PanKind.Baidu = 4）：写成迅雷(3)会把百度的
+                //    历史条目整条跳过 —— 解析过了却看不到。
+                if (it.PanKind < (int)PanKind.Quark || it.PanKind > (int)PanKind.Baidu) continue;
 
                 // 缓存有效期 1 小时：结论已经落盘（ShareHistoryEntry.Validity / ValidityAt），
                 // 所以"本会话探过"和"上次运行探过"用同一套判断，不再需要单独的内存字典。
@@ -466,6 +469,14 @@ namespace GeZi
                         return AttachXunleiCaptcha(
                             new XunleiClient(token, _settings.XunleiCaptchaToken, null,
                                 _settings.XunleiDeviceId));
+                    }
+                case PanKind.Baidu:
+                    {
+                        // 百度：BDUSS Cookie 鉴权，空凭证就没法取链，直接返回 null
+                        // （上层会按「未登录」处理，而不是拿空 Cookie 去撞接口）。
+                        string cookie = _settings.BaiduCookie ?? "";
+                        if (string.IsNullOrWhiteSpace(cookie)) return null;
+                        return new GeZi.Providers.Baidu.BaiduClient(cookie);
                     }
                 default:
                     return null;

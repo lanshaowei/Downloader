@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
@@ -175,6 +176,10 @@ namespace GeZi
                 case 1: return "uc";
                 case 2: return "aliyun";
                 case 3: return "xunlei";
+                // 百度网盘（2026-11-30）：必须单独一个目录 ——
+                // 目录名是归属的**唯一权威**，落到 default(quark) 会让百度的账号档案
+                // 写进夸克目录，「全部账号」里每个夸克账号就会出现两次。
+                case 4: return "baidu";
                 default: return "quark";
             }
         }
@@ -667,6 +672,7 @@ namespace GeZi
                         kinds.Add((int)PanKind.Uc);
                         kinds.Add((int)PanKind.Aliyun);
                         kinds.Add((int)PanKind.Xunlei);
+                        kinds.Add((int)PanKind.Baidu);
                     }
 
                     foreach (int k in kinds)
@@ -1023,7 +1029,7 @@ namespace GeZi
         /// </summary>
         public static void EnsurePrimaryFlags()
         {
-            foreach (PanKind k in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei })
+            foreach (PanKind k in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu })
             {
                 try { EnsurePrimaryForKind((int)k); }
                 catch { }

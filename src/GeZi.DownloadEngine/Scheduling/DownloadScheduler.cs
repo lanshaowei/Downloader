@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
@@ -99,6 +100,9 @@ namespace GeZi.DownloadEngine
             new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.Uc, GeZi.Core.Support.PanConnBudget.Uc),
             new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.Aliyun, GeZi.Core.Support.PanConnBudget.Aliyun),
             new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.Xunlei, GeZi.Core.Support.PanConnBudget.Xunlei),
+            // 百度网盘（PanKind=4）：预算刻意保守（64）—— 百度直链对并发连接有风控，
+            // 连接一多就直接 403，不是降速，所以不能跟另外四家一样放到 4096。
+            new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.Baidu, GeZi.Core.Support.PanConnBudget.Baidu),
         };
 
         /// <summary>

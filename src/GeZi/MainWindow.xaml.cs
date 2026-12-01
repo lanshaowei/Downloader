@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -335,6 +336,7 @@ namespace GeZi
                     case PanKind.Uc: return "UC网盘";
                     case PanKind.Aliyun: return "阿里云盘";
                     case PanKind.Xunlei: return "迅雷云盘";
+                    case PanKind.Baidu: return "百度网盘";
                     default: return "夸克网盘";
                 }
             }
@@ -547,6 +549,19 @@ namespace GeZi
                 // ShareClient 会回落到残留的 _shareClient（可能是夸克），把夸克 Cookie 发出去。
                 PanKind kind = DownloadPanKind;
                 if (kind == PanKind.Aliyun || kind == PanKind.Xunlei) return "";
+
+                // 百度网盘：直链走 d.pcs.baidu.com，**必须带 BDUSS**才能过鉴权，
+                // 而且下载 UA 必须是 "pan.baidu.com"（浏览器 UA 会被 403，见 PanClientProfile）。
+                // 这里的 Cookie 是百度的登录态，绝不能退化成空串 —— 空了就变成 403/errno 2。
+                if (kind == PanKind.Baidu)
+                {
+                    var baidu = (ShareMode ? _panProvider : _ownProvider)
+                        as GeZi.Providers.Baidu.BaiduClient;
+                    if (baidu != null && !string.IsNullOrEmpty(baidu.CookieStr))
+                        return baidu.CookieStr;
+                    // 兜底：配置快照（provider 还没建起来时用）。
+                    return _settings != null ? (_settings.BaiduCookie ?? "") : "";
+                }
                 // ⚠️ 用 ShareClient 而不是 _client：UC 分享时真正取链的客户端是
                 //    _shareClient（带 UC Cookie），_client 可能挂着**夸克**账号 ——
                 //    拿夸克 Cookie 去请求 UC 的 CDN 只会 401。
@@ -584,7 +599,18 @@ namespace GeZi
         /// </summary>
         private bool UsesProvider
         {
-            get { return _panKind == PanKind.Aliyun || _panKind == PanKind.Xunlei; }
+            get
+            {
+                // 🚨 2026-11-30：百度**必须**在这里面。
+                //    之前漏了百度 → 分享目录加载走不到 BaiduClient，
+                //    而是掉进下面的夸克分支（ShareClient 对百度分享是空的）
+                //    → NullReferenceException，用户只看到
+                //    「加载目录失败：未将对象引用设置到对象的实例」，完全查不到头绪。
+                // ⚠️ UC 依然不能加：UC 与夸克同源，走夸克链路（见上面注释）。
+                return _panKind == PanKind.Aliyun
+                    || _panKind == PanKind.Xunlei
+                    || _panKind == PanKind.Baidu;
+            }
         }
 
 
@@ -1008,12 +1034,13 @@ namespace GeZi
                     : (_settings.ActivePanKind == (int)PanKind.Uc ? PanKind.Uc
                         : _settings.ActivePanKind == (int)PanKind.Aliyun ? PanKind.Aliyun
                         : _settings.ActivePanKind == (int)PanKind.Xunlei ? PanKind.Xunlei
+                        : _settings.ActivePanKind == (int)PanKind.Baidu ? PanKind.Baidu
                         : PanKind.Quark);
 
                 var order = new List<PanKind>
                 {
                     want,
-                    PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei,
+                    PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu,
                 };
 
                 PanKind pick = PanKind.Quark;
@@ -1048,6 +1075,10 @@ namespace GeZi
                                         ? "xlrt:" + _settings.XunleiRefreshToken
                                         : null));
                             break;
+                        case PanKind.Baidu:
+                            // 百度：BDUSS Cookie（登录态，登录页粘贴）
+                            c = _settings.BaiduCookie;
+                            break;
                         default: c = _settings.Cookie; break;
                     }
                     if (!string.IsNullOrEmpty(c))
@@ -1070,7 +1101,10 @@ namespace GeZi
                     UpdateAccountCard(string.IsNullOrEmpty(_settings.Who) ? null : _settings.Who, 0, 0);
                     LogDetail("正在校验登录态…");
                     // 记下这个任务：续传前要等它（见 EnsureClientForResumeAsync）。
+                    // 百度也要走 provider 那条路：它是 Cookie 鉴权的独立协议，
+                    // 塞给 ApplyLoginAsync（夸克/UC 那套）会建错客户端。
                     _startupLoginTask = pick == PanKind.Aliyun || pick == PanKind.Xunlei
+                        || pick == PanKind.Baidu
                         ? ApplyProviderLoginAsync(pick, cred)
                         : ApplyLoginAsync(cred, pick);
 

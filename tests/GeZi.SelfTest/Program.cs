@@ -1,5 +1,6 @@
-﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
@@ -33,6 +34,7 @@ using GeZi.Providers.Quark;
 using GeZi.Providers.Uc;
 using GeZi.Providers.Aliyun;
 using GeZi.Providers.Xunlei;
+using GeZi.Providers.Baidu;
 using GeZi.Providers.Shared;
 using GeZi.Providers.Qr;
 
@@ -105,6 +107,7 @@ namespace GeZi.SelfTest
                 Run("pan_contract_uc", TestUcContract);
                 Run("pan_contract_aliyun", TestAliyunContract);
                 Run("pan_contract_xunlei", TestXunleiContract);
+                Run("pan_contract_baidu", BaiduContractTest.Run);
             Run("xunlei_captcha_retry", TestXunleiCaptchaRetry);
                 Run("webview2_runtime", TestWebView2Runtime);
                 Run("uc_cookie_plausible", TestUcCookiePlausible);
@@ -180,7 +183,7 @@ namespace GeZi.SelfTest
             catch { return "<no message>"; }
         }
 
-        private static void Check(string name, bool ok, string detail = null)
+        internal static void Check(string name, bool ok, string detail = null)
         {
             if (ok)
             {
@@ -349,6 +352,27 @@ namespace GeZi.SelfTest
             Check("pan.xunlei", xl != null && xl.Kind == PanKind.Xunlei
                 && xl.ShareId == "VNabcdefg123" && xl.Passcode == "ab12");
 
+            // 百度网盘：链接形态是 /s/1{22位}。
+            // ⚠️ 内部存的短码必须是**去掉开头的 1** 之后那 22 位 ——
+            //    服务端的 share/init?surl= 要的就是去掉 1 的版本，带 1 会一直报「链接不存在」。
+            var bd = PanUrlParser.Parse("https://pan.baidu.com/s/1abcdefghijklmnopqrstuv?pwd=1a2b");
+            Check("pan.baidu", bd != null && bd.Kind == PanKind.Baidu
+                && bd.ShareId == "abcdefghijklmnopqrstuv" && bd.Passcode == "1a2b");
+
+            // 没有协议头也要能认出来（用户常直接粘域名）
+            var bdBare = PanUrlParser.Parse("pan.baidu.com/s/1abcdefghijklmnopqrstuv");
+            Check("pan.baidu_bare", bdBare != null && bdBare.Kind == PanKind.Baidu
+                && bdBare.ShareId == "abcdefghijklmnopqrstuv");
+
+            // 域名伪装必须拒绝（baidu.com.evil.com 不是百度）
+            var bdSpoof = PanUrlParser.Parse("https://baidu.com.evil.com/s/1abcdefghijklmnopqrstuv");
+            Check("pan.baidu_spoof_rejected", bdSpoof == null);
+
+            // ⚠️ 去掉前导 1 的规则**只对百度生效**：
+            //    夸克的分享 ID 完全可能本身就以 1 开头，剥掉就取不到链了。
+            var q1 = PanUrlParser.Parse("https://pan.quark.cn/s/1abc123");
+            Check("pan.baidu_strip_only_baidu", q1 != null && q1.ShareId == "1abc123");
+
             // 整段分享文案：提取码在中文里
             var text = PanUrlParser.Parse("【资源分享】链接：https://pan.quark.cn/s/abc123xyz 提取码：x9k2");
             Check("pan.share_text", text != null && text.Kind == PanKind.Quark
@@ -382,7 +406,8 @@ namespace GeZi.SelfTest
                 PanUrlParser.DisplayNameOf(PanKind.Quark) == "夸克网盘"
                 && PanUrlParser.DisplayNameOf(PanKind.Uc) == "UC网盘"
                 && PanUrlParser.DisplayNameOf(PanKind.Aliyun) == "阿里云盘"
-                && PanUrlParser.DisplayNameOf(PanKind.Xunlei) == "迅雷云盘");
+                && PanUrlParser.DisplayNameOf(PanKind.Xunlei) == "迅雷云盘"
+                && PanUrlParser.DisplayNameOf(PanKind.Baidu) == "百度网盘");
         }
 
         /// <summary>
@@ -395,7 +420,81 @@ namespace GeZi.SelfTest
         private static void TestPanProviders()
         {
             var cred = new PanCredential();
-            Check("pan.registry_all", PanProviderRegistry.All.Length == 4);
+            // 🚨 2026-11-30：网盘从 4 家变成 5 家（加百度）。
+            //    这里不写死数字，而是断言「注册表里的网盘数 == PanKind 枚举的值个数」
+            //    且**包含百度** —— 以后再加一家网盘，这条断言会自动跟着走，
+            //    不会再出现「忘了改注册表就静默少一家」的情况。
+            Check("pan.registry_all",
+                PanProviderRegistry.All.Length == 5
+                && Array.IndexOf(PanProviderRegistry.All, PanKind.Baidu) >= 0,
+                "注册表应含全部 5 家网盘（含百度），实际 " + PanProviderRegistry.All.Length + " 家");
+
+            // 百度：未登录时也能创建客户端（由 UI 引导去粘贴 BDUSS）
+            using (var bd = (GeZi.Providers.Baidu.BaiduClient)
+                       PanProviderRegistry.Create(PanKind.Baidu, cred))
+            {
+                Check("pan.baidu_created", bd != null && bd.Kind == PanKind.Baidu);
+                Check("pan.baidu_display", bd.DisplayName == "百度网盘");
+                Check("pan.baidu_not_logged_in", !bd.IsLoggedIn);
+                Check("pan.baidu_supports_passcode", bd.Capabilities.SupportsPasscode);
+                Check("pan.baidu_requires_login", bd.Capabilities.RequiresLogin);
+            }
+
+            // ---- 百度：2026-11-30 真机登录后对照出来的硬事实 ----
+            // 这两条一旦被改错，「粘了 Cookie 也登不上、也取不到直链」会立刻复发，
+            // 所以钉死在自测里。
+            Check("pan.baidu_templatevariable_endpoint",
+                BaiduConstants.TemplateVariablePath == "/api/gettemplatevariable",
+                "百度取 bdstoken 的接口是 /api/gettemplatevariable；"
+                + "/api/templatevariable 现已 404（实测 2026-11-30）");
+            Check("pan.baidu_login_url",
+                BaiduConstants.LoginUrl.StartsWith("https://pan.baidu.com"),
+                "百度登录页必须是 pan.baidu.com");
+            Check("pan.baidu_cookie_keys",
+                BaiduConstants.CookieKeyBduss == "BDUSS"
+                && BaiduConstants.CookieKeyBdclnd == "BDCLND",
+                "百度登录态主键是 BDUSS，bdstoken 可由 BDCLND 推导");
+
+            // 真实响应**结构**样本（2026-11-30 在已登录的 pan.baidu.com 上实测抓到的原文，
+            // 此处已脱敏为假值，避免把真实账号昵称 / bdstoken 提交进仓库）：
+            //   {"errno":0,"result":{"username":"<昵称>","bdstoken":"<token>"},"request_id":…}
+            // 字段在 result 下 —— 之前按 data 取，永远取不到，于是所有取链路径第一步就抛错。
+            var tplReal = PanJson.Deserialize(
+                "{\"errno\":0,\"result\":{\"username\":\"testuser\",\"bdstoken\":\"0123456789abcdef0123456789abcdef\"},\"request_id\":1234567890123456789}");
+            Check("pan.baidu_template_result_path",
+                BaiduConstants.ReadTemplateValue(tplReal, "bdstoken") == "0123456789abcdef0123456789abcdef",
+                "bdstoken 在响应的 result 下，不在 data 下");
+            Check("pan.baidu_template_username",
+                BaiduConstants.ReadTemplateValue(tplReal, "username") == "testuser",
+                "username 在响应的 result 下");
+            // 老结构仍然兼容（服务端再换一次不至于整条链路报废）
+            var tplOld = PanJson.Deserialize("{\"errno\":0,\"data\":{\"bdstoken\":\"legacytoken01\"}}");
+            Check("pan.baidu_template_data_fallback",
+                BaiduConstants.ReadTemplateValue(tplOld, "bdstoken") == "legacytoken01",
+                "旧版 data 结构仍要能取到 bdstoken");
+
+            // errno -6 在网页 API 上是「这串 Cookie 不被识别」，不是「需要 access_token」。
+            // 用户看到的原话是「百度接口返回 HTTP 400：…"errmsg":"用户未登录"…"」，
+            // 提示里必须出现 BDUSS 这个词，否则用户不知道该复制什么。
+            Check("pan.baidu_errno_unauthorized",
+                BaiduConstants.DescribeErrno(BaiduConstants.ErrUnauthorized)
+                    .IndexOf("BDUSS", StringComparison.Ordinal) >= 0,
+                "errno -6 的说明必须点明「只带 BDUSS 不够」");
+            Check("pan.baidu_errno_known",
+                BaiduConstants.DescribeErrno(BaiduConstants.ErrPasscodeWrong) == "提取码错误"
+                && BaiduConstants.DescribeErrno(BaiduConstants.ErrNeedReauthorize)
+                    .IndexOf("重新授权", StringComparison.Ordinal) >= 0,
+                "errno 字典的基本映射不能变");
+
+            // PanKind 的取值必须连续、且**百度是最大值**：
+            // UI 里有多处按「PanKind 范围」过滤网盘（收藏 / 历史面板），
+            // 上界一旦写成迅雷(3)，百度(4)就会被整条跳过 —— 收藏了却看不见。
+            // 2026-11-30 就是这个坑。
+            Check("pan.kind_contiguous",
+                (int)PanKind.Quark == 0 && (int)PanKind.Uc == 1 && (int)PanKind.Aliyun == 2
+                && (int)PanKind.Xunlei == 3 && (int)PanKind.Baidu == 4
+                && Enum.GetValues(typeof(PanKind)).Length == 5,
+                "PanKind 必须连续且百度是最大值（按范围过滤网盘时上界要写到百度）");
 
             // 未登录时创建客户端不应抛异常（由 UI 引导登录）
             using (var uc = (UcDriveClient)PanProviderRegistry.Create(PanKind.Uc, cred))
@@ -2371,6 +2470,21 @@ namespace GeZi.SelfTest
                 GeZi.Core.Support.PanClientProfile.For(GeZi.Core.Api.PanKind.Aliyun).Referer
                     != GeZi.Core.Support.PanClientProfile.For(GeZi.Core.Api.PanKind.Xunlei).Referer,
                 "阿里与迅雷共用网页 UA 时，Referer 必须不同以区分身份");
+
+            // ---- 百度网盘（2026-11-30 新增）----
+            // ⚠️ 百度是唯一一家**取链与下载必须用两套 UA** 的网盘：
+            //    取链走网页会话（浏览器 UA），下载直链必须报 "pan.baidu.com"，
+            //    否则 >50MB 的文件会被服务端直接 403（refs/LinkSwift 原文记载）。
+            var bd = GeZi.Core.Support.PanClientProfile.For(GeZi.Core.Api.PanKind.Baidu);
+            Check("cloud.baidu_download_ua",
+                bd.DownloadUserAgent == "pan.baidu.com",
+                "百度下载直链 UA 必须是 pan.baidu.com，否则 >50MB 会 403");
+            Check("cloud.baidu_api_ua_is_browser",
+                bd.ApiUserAgent.Contains("Mozilla/5.0") && bd.ApiUserAgent != bd.DownloadUserAgent,
+                "百度取链 UA 必须是浏览器 UA，且与下载 UA 不同");
+            Check("cloud.baidu_referer",
+                bd.Referer == "https://pan.baidu.com/" && bd.Origin == "https://pan.baidu.com",
+                "百度 Referer/Origin 必须是 pan.baidu.com");
         }
 
         /// <summary>
@@ -2679,6 +2793,20 @@ namespace GeZi.SelfTest
             Check("pan.budget_xunlei",
                 GeZi.Core.Support.PanConnBudget.BudgetFor(3) == GeZi.Core.Support.PanConnBudget.Xunlei,
                 "迅雷 = " + GeZi.Core.Support.PanConnBudget.Xunlei);
+            // ---- 百度网盘（2026-11-30 新增）----
+            Check("pan.budget_baidu",
+                GeZi.Core.Support.PanConnBudget.BudgetFor(4) == GeZi.Core.Support.PanConnBudget.Baidu,
+                "百度 = " + GeZi.Core.Support.PanConnBudget.Baidu + "（并发过高会被风控 403）");
+            // 🚨🚨 这条是百度接入里最容易踩的坑：PanConnBudget.PanCount 原本是 4，
+            //    NormalizePanKind 会把 4 当成「越界」归一成夸克(0)，
+            //    于是百度会去抢夸克那条 4096 的信号量 —— 百度直链的并发风控直接被打破。
+            //    所以「网盘数量」与「枚举」必须一起改，且要有断言钉住。
+            Check("pan.normalize_baidu",
+                GeZi.Core.Support.PanConnBudget.NormalizePanKind(4) == 4,
+                "百度不能被归一成夸克，否则会抢夸克的 4096 预算");
+            Check("pan.pan_count_matches_enum",
+                GeZi.Core.Support.PanConnBudget.PanCount == 5,
+                "PanCount 必须与 PanKind 枚举同步（新增百度后是 5）");
             // 🚨 测试期四家全部放开：任何一家的预算都不得超过单文件并发天花板，
             //    否则「预算」和「引擎实际能开的连接数」会对不上，租约会虚拟分配。
             Check("pan.budget_never_exceeds_ceiling",

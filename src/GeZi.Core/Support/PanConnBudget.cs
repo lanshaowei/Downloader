@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -60,8 +61,24 @@ namespace GeZi.Core.Support
         /// <summary>迅雷云盘：测试期全放开到 4096。正常态实测值是 16（单 IP 封 16 条，再多 503）。</summary>
         public const int Xunlei = 4096;
 
-        /// <summary>支持的网盘数量（PanKind: Quark=0 / Uc=1 / Aliyun=2 / Xunlei=3）。</summary>
-        public const int PanCount = 4;
+        /// <summary>
+        /// 百度网盘：**不放开到 4096**，给 64。
+        /// <para>
+        /// 🚨 为什么百度不跟另外四家一样放开：
+        /// 百度直链走 <c>d.pcs.baidu.com</c>，服务端对**账号/IP 的并发连接数**有明确的风控，
+        /// 连接过多会直接回 403（而不是像夸克那样降速）。所以给一个保守的总预算，
+        /// 再配合每任务默认 8 条（见 <c>MainWindow.Log.cs</c> 的 <c>DefaultThreadsFor</c>），
+        /// 6 个任务同时跑也只占 48 条，仍在预算内。
+        /// </para>
+        /// <para>
+        /// 会员账号若确认没被风控，可在设置页自行调高每任务连接数，
+        /// 但**总预算 64 始终是上限** —— 这正是「按网盘分开算账」的意义。
+        /// </para>
+        /// </summary>
+        public const int Baidu = 64;
+
+        /// <summary>支持的网盘数量（PanKind: Quark=0 / Uc=1 / Aliyun=2 / Xunlei=3 / Baidu=4）。</summary>
+        public const int PanCount = 5;
 
         /// <summary>
         /// 每个任务开始时**必须阻塞拿到**的连接数下限（保证任务能真正跑起来）。
@@ -87,6 +104,7 @@ namespace GeZi.Core.Support
                 case 1: return Uc;
                 case 2: return Aliyun;
                 case 3: return Xunlei;
+                case 4: return Baidu;
                 default: return Quark;
             }
         }

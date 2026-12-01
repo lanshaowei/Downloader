@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -53,6 +54,7 @@ using GeZi.Providers.Quark;
 using GeZi.Providers.Uc;
 using GeZi.Providers.Aliyun;
 using GeZi.Providers.Xunlei;
+using GeZi.Providers.Baidu;
 using GeZi.Providers.Shared;
 using GeZi.Providers.Qr;
 using ShapePath = System.Windows.Shapes.Path;   // 避免与 System.IO.Path 撞名
@@ -150,6 +152,15 @@ namespace GeZi
                     var x = _ownProvider as XunleiClient;
                     return x == null ? "" : (x.PanToken ?? "");
                 }
+                // 百度（2026-11-30 新增）：它的凭证本身就是 Cookie（BDUSS），
+                // 与夸克/UC 同型 —— 不加这一支的话「导出凭证」会导出空串。
+                if (_activeKind == PanKind.Baidu)
+                {
+                    var b = _ownProvider as BaiduClient;
+                    if (b != null && !string.IsNullOrEmpty(b.CookieStr))
+                        return b.CookieStr;
+                    return _settings.BaiduCookie ?? "";
+                }
             }
             catch { }
             return "";
@@ -205,6 +216,8 @@ namespace GeZi
             {
                 QuarkCookie = _settings.Cookie ?? "",
                 UcCookie = _settings.UcCookie ?? "",
+                // 百度：BDUSS Cookie（与夸克/UC 同样是 Cookie 鉴权，但字段名不同，混用必然 401）。
+                BaiduCookie = _settings.BaiduCookie ?? "",
                 RefreshToken = _settings.AliyunRefreshToken ?? "",
                 // 🚨 阿里还有网页登录这条路线：它只给 access_token（约 2 小时），
                 //    没有 refresh_token。漏传这两个字段会让「网页登录成功但解析分享失败」。
@@ -302,6 +315,140 @@ namespace GeZi
             {
                 await EndBusyAsync(UcVerifyBtn, t0);
             }
+        }
+
+
+        /// <summary>
+        /// 把百度校验失败的技术原因翻译成人话。
+        /// <para>
+        /// 百度最常见的两种情况：① 整串 Cookie 里根本没有 <c>BDUSS</c>（用户复制错了位置）；
+        /// ② <c>BDUSS</c> 过期或已被服务端作废。两种的处理动作完全不同，
+        /// 所以这里要分开说，不能笼统写一句「无效」。
+        /// </para>
+        /// </summary>
+        private static string BaiduCookieReason(string error)
+        {
+            if (string.IsNullOrEmpty(error)) return "登录态无效，请重新登录。";
+
+            if (error.IndexOf("BDUSS", StringComparison.Ordinal) >= 0)
+                return "缺少 BDUSS。请登录 pan.baidu.com 后，按 F12 → Application → Cookies，"
+                     + "复制包含 BDUSS 的整串 Cookie 再粘贴 —— 也可直接点「内嵌登录」，软件会自动捕获。";
+
+            if (error.IndexOf("为空", StringComparison.Ordinal) >= 0)
+                return "没有填写 Cookie。";
+
+            if (error.IndexOf("只带 BDUSS 不够", StringComparison.Ordinal) >= 0
+                || error.IndexOf("Cookie 不完整", StringComparison.Ordinal) >= 0)
+                return "这串 Cookie 不完整 —— 百度除了 BDUSS 还要认 BAIDUID / BDCLND。\n"
+                     + "最省事的办法是点「内嵌登录」，软件会自动捕获整串，不用自己复制。";
+
+            if (error.IndexOf("过期", StringComparison.Ordinal) >= 0
+                || error.IndexOf("失效", StringComparison.Ordinal) >= 0
+                || error.IndexOf("未登录", StringComparison.Ordinal) >= 0
+                || error.IndexOf("401", StringComparison.Ordinal) >= 0)
+                return "登录已过期。请重新登录 pan.baidu.com 后再复制 Cookie。";
+
+            // 剩下的可能是网络类原文，交给统一归因
+            return "请重新登录后再试。";
+        }
+
+
+        /// <summary>
+        /// 百度网盘「验证并登录」：校验用户粘贴的 Cookie（含 BDUSS），通过后设为当前账号。
+        /// <para>
+        /// 为什么百度是「粘贴」而不是扫码：百度的扫码走 passport 的二维码 + 验证码流程，
+        /// 各家实现差异大、变动频繁，做成内嵌窗口很容易过阵子就失效；
+        /// 统一成「用户复制一串 Cookie 粘回来」更稳，也和 UC 的做法一致。
+        /// </para>
+        /// </summary>
+        private async void OnBaiduVerifyLogin(object sender, RoutedEventArgs e)
+        {
+            string cookie = BaiduCookieBox == null ? "" : (BaiduCookieBox.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(cookie))
+            {
+                AppDialog.Show(this, "请先填入百度的 Cookie（含 BDUSS）。",
+                    "没有凭证", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            long t0 = BusyClock();
+            try
+            {
+                if (!BeginBusy(BaiduVerifyBtn, "验证中")) return;
+                using (var baidu = new BaiduClient(cookie))
+                {
+                    var (ok, nick) = await baidu.ValidateAsync();
+                    if (ok)
+                    {
+                        if (BaiduCookieBox != null)
+                            BaiduCookieBox.Text = cookie;
+                        ApplySettings();
+                        Log("百度网盘 登录态有效：" + nick);
+
+                        // ⚠️ 光「校验通过」是不够的 —— 不把它设为**当前账号**的话，
+                        // 账号卡片和「我的网盘」用的还是别家的客户端，用户看到的就是
+                        // 「登录成功了，但什么都不显示」。这里跟 UC 的做法一致。
+                        await ApplyProviderLoginAsync(PanKind.Baidu, cookie, true);
+                        AppDialog.Show(this,
+                            "百度网盘 登录态有效，已切换为当前账号。\n\n账号：" + nick,
+                            "验证通过", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        Log("百度网盘 登录态无效: " + (baidu.LastError ?? ""));
+                        AppDialog.Show(this,
+                            "这串 Cookie 不能用来登录百度网盘：" + BaiduCookieReason(baidu.LastError),
+                            "验证未通过", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("验证百度登录态失败: " + ex.Message);
+            }
+            finally
+            {
+                await EndBusyAsync(BaiduVerifyBtn, t0);
+            }
+        }
+
+
+        /// <summary>
+        /// 百度「打开 pan.baidu.com」：用系统浏览器打开网盘，登录后把 BDUSS 复制回来粘贴。
+        /// <para>
+        /// ⚠️ 这里**不尝试**从浏览器里读 Cookie —— 跨进程读浏览器 Cookie 属于敏感操作，
+        /// 各浏览器加密方式不同、技术上不可靠，也不合适。这里只负责把用户送到正确的地方，
+        /// 剩下的由用户自己在 F12 里复制。
+        /// </para>
+        /// </summary>
+        private void OnBaiduOpenSite(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                // UseShellExecute + URL = 交给 Windows 用默认浏览器打开
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "https://pan.baidu.com/disk/main",
+                    UseShellExecute = true,
+                });
+            }
+            catch (Exception ex)
+            {
+                Log("打开浏览器失败：" + ex.Message);
+                AppDialog.Show(this,
+                    "没能打开默认浏览器。\n\n请手动访问 https://pan.baidu.com 登录，"
+                    + "然后按 F12 → Application → Cookies → 复制整串 Cookie（含 BDUSS），"
+                    + "粘回上方的输入框。\n\n（更省事的做法：直接点「内嵌登录」，软件会自动捕获。）",
+                    "需要手动打开", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            Log("已打开浏览器（pan.baidu.com）。");
+            AppDialog.Show(this,
+                "已在浏览器打开百度网盘。登录后按 F12 → Application → Cookies，"
+                + "复制整串 Cookie（含 BDUSS 与 BDCLND），粘回上方输入框，再点「验证并登录」。\n"
+                + "（软件不会去读取你浏览器的登录信息。）",
+                "百度网盘登录", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
 
@@ -457,6 +604,13 @@ namespace GeZi
                     !string.IsNullOrWhiteSpace(_settings.XunleiPanToken), PanIsLive(PanKind.Xunlei),
                     PanAccountName(PanKind.Xunlei),
                     "", SavedTip, LoginEntryName + "或粘贴令牌");
+
+                // 百度（2026-11-30 新增）：凭证就是 BDUSS Cookie，判据与夸克/UC 同型。
+                // 空态文案直接说「粘贴 BDUSS 登录」—— 百度没有内嵌登录可指。
+                ApplyPanCard(PanKind.Baidu, BaiduPanStatusText, BaiduPanHintText,
+                    !string.IsNullOrWhiteSpace(_settings.BaiduCookie), PanIsLive(PanKind.Baidu),
+                    PanAccountName(PanKind.Baidu),
+                    "", SavedTip, "粘贴 BDUSS 登录");
             }
             catch { }
         }
@@ -476,6 +630,12 @@ namespace GeZi
                 return nick.Trim();
             try
             {
+                // 百度（2026-11-30）：账号存储层还没给百度建自己的子目录时，
+                // GetPrimary(Baidu) 读的是**夸克**的目录 → 会把夸克账号的昵称
+                // 写到百度那张卡上（用户会看到百度卡上写着夸克账号名）。
+                // 存储层补上 baidu 子目录后这里自动恢复正常。
+                if (kind == PanKind.Baidu && !BaiduArchiveDirReady())
+                    return "";
                 var p = AccountStore.GetPrimary((int)kind);
                 if (p != null)
                 {
@@ -577,14 +737,16 @@ namespace GeZi
                 if (key == "Uc" && UcCookieBox != null) UcCookieBox.Focus();
                 else if (key == "Aliyun" && AliyunTokenBox != null) AliyunTokenBox.Focus();
                 else if (key == "Xunlei" && XunleiTokenBox != null) XunleiTokenBox.Focus();
+                // 百度只有粘贴这一条路 → 展开后直接把光标放进输入框，用户直接粘就行。
+                else if (key == "Baidu" && BaiduCookieBox != null) BaiduCookieBox.Focus();
             }
             catch { }
         }
 
 
         /// <summary>
-        /// 统一设置三块粘贴面板的显隐。
-        /// ⚠️ 只允许一块可见：三块叠在同一个通栏里会让页面一下长出一大截。
+        /// 统一设置各块粘贴面板的显隐。
+        /// ⚠️ 只允许一块可见：几块叠在同一个通栏里会让页面一下长出一大截。
         /// </summary>
         private void SetPanPaste(string kind)
         {
@@ -599,9 +761,21 @@ namespace GeZi
                 AliyunPastePanel.Visibility = kind == "Aliyun" ? Visibility.Visible : Visibility.Collapsed;
             if (XunleiPastePanel != null)
                 XunleiPastePanel.Visibility = kind == "Xunlei" ? Visibility.Visible : Visibility.Collapsed;
+            // 百度（2026-11-30 新增）：第五块粘贴区。
+            if (BaiduPastePanel != null)
+                BaiduPastePanel.Visibility = kind == "Baidu" ? Visibility.Visible : Visibility.Collapsed;
 
             if (PanPasteRow != null)
+            {
+                // ⚠️ 这一整行从 2026-11-02 起是**永久隐藏**的（四家网盘都靠内嵌登录
+                // 拿凭证，用户不需要看到粘贴框）。百度是唯一例外：它没有内嵌登录，
+                // 凭证只能由用户自己粘贴 BDUSS —— 不把这一行显示出来，用户根本没法登录。
+                // ⇒ 这里**只对百度**放开可见性，其余四家维持隐藏（不改它们的行为）。
+                bool baidu = kind == "Baidu";
                 PanPasteRow.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                PanPasteRow.Height = baidu ? double.NaN : 0;   // NaN = Auto
+                PanPasteRow.IsHitTestVisible = baidu;
+            }
 
             if (PanPasteLabel != null)
             {
@@ -610,6 +784,7 @@ namespace GeZi
                     : kind == "Uc" ? "UC 网盘 Cookie"
                     : kind == "Aliyun" ? "阿里云盘 refresh_token"
                     : kind == "Xunlei" ? "迅雷云盘 Bearer 令牌"
+                    : kind == "Baidu" ? "百度网盘 Cookie（BDUSS / BDCLND）"
                     : "";
             }
         }
@@ -708,6 +883,19 @@ namespace GeZi
                     filter = parsed;
             }
 
+            // 百度（2026-11-30）：账号存储层还没给百度建子目录时，
+            // AccountStore.LoadAll(Baidu) 读的是**夸克**的目录 —— 会把夸克的账号
+            // 列成「百度账号」。所以这里先拦一道，别让用户看到串了家的列表。
+            // 存储层补上 baidu 分支后自动放行。
+            if (filter == PanKind.Baidu && !BaiduArchiveDirReady())
+            {
+                AppDialog.Show(this,
+                    "百度网盘暂时不支持多账号保存与一键切换（账号存储层还没加 baidu 子目录）。\n\n"
+                    + "当前账号的登录状态不受影响：登录/登出照常在百度网盘那张卡上操作。",
+                    "百度账号列表", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             // 未登录且**这家一个已保存账号都没有**时，别弹一个空列表让人更困惑。
             // 注意用 IsLoggedInAny：阿里/迅雷账号下 _client 是 null，
             // 但它们已经登录了，不该再弹二维码。
@@ -731,6 +919,27 @@ namespace GeZi
                 }
             }
             ShowAccountsDialog(filter);
+        }
+
+
+        /// <summary>
+        /// 账号存储层有没有为百度建好**自己的子目录**（accounts/baidu/）。
+        /// <para>
+        /// 账号存储层用「子目录名」作为归属的唯一权威（目录即权威），
+        /// 而它当前的网盘→目录映射里没有百度这一支 —— 百度会落到夸克目录。
+        /// 所以这里做一次**自检**：只要存储层补上了 baidu 分支，这里自动变成 true，
+        /// 百度的账号档案就自动开始正常保存/读取，界面层不需要再改。
+        /// </para>
+        /// </summary>
+        private static bool BaiduArchiveDirReady()
+        {
+            try
+            {
+                string dir = AccountStore.KindDirPath((int)PanKind.Baidu);
+                if (string.IsNullOrEmpty(dir)) return false;
+                return string.Equals(Path.GetFileName(dir), "baidu", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
         }
 
 
@@ -845,10 +1054,17 @@ namespace GeZi
                 }
                 if (allPans)
                 {
-                    // 「全部账号」按网盘分节（夸克 → UC → 阿里 → 迅雷）。
+                    // 「全部账号」按网盘分节（夸克 → UC → 阿里 → 迅雷 → 百度）。
                     // 混在一起时色块能区分，但账号一多还是得靠标题才扫得清。
-                    foreach (var kind in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei })
+                    foreach (var kind in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu })
                     {
+                        // ⚠️ 百度（2026-11-30）：账号存储层还没给百度建自己的子目录时，
+                        //   读「全部档案」会把**夸克的档案再读一遍**并标成百度
+                        //   （存储层是按子目录名判定归属的，而百度目前还落在夸克目录）——
+                        //   结果就是同一个夸克账号在列表里出现两次（夸克一次、百度一次）。
+                        //   这里先不显示百度这一节，等存储层补上 baidu 子目录后自动恢复。
+                        if (kind == PanKind.Baidu && !BaiduArchiveDirReady())
+                            continue;
                         var group = accounts.FindAll(x => x.PanKind == (int)kind);
                         if (group.Count == 0) continue;
                         // 用户要求（2026-10-26）：每家网盘的分组可点标题折叠/展开，
@@ -1150,13 +1366,14 @@ namespace GeZi
                 // 交给迅雷客户端 = 必然失败）。
                 // 🚨 2026-10-28：还必须按网盘**分流到两个不同的入口**。
                 //   ApplyLoginAsync 内部无条件 new QuarkClient，只认夸克/UC 的 Cookie；
-                //   阿里/迅雷的凭证（rt:/at:/xlrec:）交给它必然校验失败，
+                //   阿里/迅雷/百度的凭证（rt:/at:/xlrec:/BDUSS）交给它必然校验失败，
                 //   而且失败分支会把当前账号卡刷成「未登录」——
-                //   表现就是「账号列表里点阿里/迅雷的『切换』永远点不动」。
+                //   表现就是「账号列表里点阿里/迅雷/百度的『切换』永远点不动」。
                 PanKind accKind = (PanKind)acc.PanKind;
                 try
                 {
-                    if (accKind == PanKind.Aliyun || accKind == PanKind.Xunlei)
+                    if (accKind == PanKind.Aliyun || accKind == PanKind.Xunlei
+                        || accKind == PanKind.Baidu)
                         await ApplyProviderLoginAsync(accKind, acc.Cookie, true);
                     else
                         await ApplyLoginAsync(acc.Cookie, accKind);
@@ -1329,11 +1546,15 @@ namespace GeZi
             {
                 // 夸克系导出 Cookie；阿里/迅雷没有 Cookie，导出的是令牌本身，
                 // 文件名与提示文案都跟着变，免得用户拿到一串令牌却以为坏掉了。
+                // 百度（2026-11-30）也导出 Cookie —— 它的凭证就是 BDUSS 整串。
                 bool quarkLike = OwnIsQuarkLike && _client != null;
+                bool cookieLike = quarkLike || _activeKind == PanKind.Baidu;
                 string secret = quarkLike ? _client.CookieStr : (OwnProviderToken() ?? "");
                 string label = quarkLike
                     ? "Cookie"
-                    : (PanUrlParser.DisplayNameOf(_activeKind) + " 令牌");
+                    : (_activeKind == PanKind.Baidu
+                        ? "百度网盘 Cookie"
+                        : PanUrlParser.DisplayNameOf(_activeKind) + " 令牌");
                 if (string.IsNullOrWhiteSpace(secret))
                 {
                     Log("当前账号没有可导出的凭证");
@@ -1341,7 +1562,7 @@ namespace GeZi
                 }
                 string outFile = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-                    "GeZi-" + (quarkLike ? "Cookie" : "Token") + "-"
+                    "GeZi-" + (cookieLike ? "Cookie" : "Token") + "-"
                         + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
                 File.WriteAllText(outFile, secret, new UTF8Encoding(false));
 
@@ -1439,6 +1660,11 @@ namespace GeZi
                     break;
                 case PanKind.Xunlei:
                     _settings.XunleiPanToken = "";
+                    break;
+                case PanKind.Baidu:
+                    // 百度登出 = 清掉 BDUSS Cookie（它是唯一的登录凭证）。
+                    // ⚠️ 不清的话「登出」后卡上仍显示「凭证已保存」，用户会以为没登出。
+                    _settings.BaiduCookie = "";
                     break;
                 default:
                     _settings.Cookie = "";
@@ -1739,6 +1965,17 @@ namespace GeZi
         {
             try
             {
+                // 百度不是 ucpro 协议（它的凭证是 BDUSS，不是 __pus/__puus），走的是
+                // 自有 provider 那条路。启动时「自动登录」那个调用点只把阿里/迅雷分到
+                // ApplyProviderLoginAsync，百度会被误送进这里 → new QuarkClient(BDUSS…)
+                // 必然校验失败（表现为「明明存了百度 Cookie，重启却说登录失效」）。
+                // ⇒ 这里直接转交 provider 那条路，调用方（MainWindow.xaml.cs）不用改。
+                if (kind == PanKind.Baidu)
+                {
+                    await ApplyProviderLoginAsync(kind, cookie);
+                    return;
+                }
+
                 // 新凭证进来了 → **只**作废这一家的实测结果，另外三家的「已登录」保持不动。
                 InvalidatePanLive(kind);
                 var client = new QuarkClient(cookie, kind);
@@ -1890,18 +2127,22 @@ namespace GeZi
 
 
         /// <summary>
-        /// 校验并启用一个**阿里云盘 / 迅雷云盘**账号（自有网盘）。
+        /// 校验并启用一个**阿里云盘 / 迅雷云盘 / 百度网盘**账号（自有网盘）。
         /// <para>
         /// 与 <see cref="ApplyLoginAsync(string, PanKind)"/> 的区别：那两家不走
         /// <see cref="QuarkClient"/>（协议完全不同），凭证也不是 Cookie 而是一个
         /// 令牌（阿里是 refresh_token，迅雷是 pan_token）。所以这里单独一条路：
         /// 建 provider → 校验 → 存凭证 → 换账号 → 拉容量与根目录。
+        /// <para>
+        /// 百度（2026-11-30）也走这一条：它同样有自有 provider（<c>BaiduClient</c>），
+        /// 只不过凭证形态是 Cookie（BDUSS）而不是令牌。
         /// </para>
         /// </summary>
-        /// <param name="kind">只接受 Aliyun / Xunlei。</param>
+        /// <param name="kind">只接受 Aliyun / Xunlei / Baidu。</param>
         /// <param name="credential">
         /// 阿里 = <c>rt:&lt;refresh_token&gt;</c> 或 <c>at:&lt;access_token&gt;</c>（可无前缀，按 refresh_token）；
-        /// 迅雷 = pan_token。
+        /// 迅雷 = pan_token；
+        /// 百度 = 整串 Cookie（含 BDUSS）。
         /// </param>
         /// <param name="notifyFailure">
         /// 失败时是否弹窗告知原因。用户**主动点**「验证登录态」时为 true ——
@@ -1912,9 +2153,9 @@ namespace GeZi
         private async Task ApplyProviderLoginAsync(PanKind kind, string credential,
             bool notifyFailure = false)
         {
-            if (kind != PanKind.Aliyun && kind != PanKind.Xunlei)
+            if (kind != PanKind.Aliyun && kind != PanKind.Xunlei && kind != PanKind.Baidu)
             {
-                Log("内部错误：ApplyProviderLoginAsync 只处理阿里/迅雷。");
+                Log("内部错误：ApplyProviderLoginAsync 只处理阿里/迅雷/百度。");
                 return;
             }
 
@@ -2023,14 +2264,25 @@ namespace GeZi
                     }
                 }
 
-                provider = kind == PanKind.Aliyun
-                    ? (IPanProvider)(!string.IsNullOrEmpty(aliyunAt)
+                // 百度：Cookie 鉴权（BDUSS），直接建 BaiduClient。
+                // ⚠️ 它的凭证就是「整串 Cookie」，没有 rt:/at:/xlrec: 那些前缀要拆。
+                if (kind == PanKind.Baidu)
+                {
+                    provider = (IPanProvider)new BaiduClient(credential);
+                }
+                else if (kind == PanKind.Aliyun)
+                {
+                    provider = (IPanProvider)(!string.IsNullOrEmpty(aliyunAt)
                         ? new AliyunClient(null, null, null, aliyunAt,
                             _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey)
                         : new AliyunClient(aliyunRt, null, null, null,
-                            _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey))
-                    : (IPanProvider)AttachXunleiCaptcha(
+                            _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey));
+                }
+                else
+                {
+                    provider = (IPanProvider)AttachXunleiCaptcha(
                         new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId));
+                }
 
                 var (valid, nick) = await provider.ValidateAsync().ConfigureAwait(true);
 
@@ -2174,6 +2426,16 @@ namespace GeZi
                             _settings.AliyunDevicePrivateKey = aliClient.DevicePrivateKey;
                     }
                 }
+                else if (kind == PanKind.Baidu)
+                {
+                    // 百度：存整串 Cookie（BDUSS）。
+                    // ⚠️ 优先存 provider 归一化后的 CookieStr —— 用户可能只粘了 BDUSS 的值，
+                    //    客户端会把它整理成「BDUSS=…; STOKEN=…」的整串，下载层要带的就是它。
+                    var baiduClient = provider as BaiduClient;
+                    _settings.BaiduCookie = baiduClient != null && !string.IsNullOrEmpty(baiduClient.CookieStr)
+                        ? baiduClient.CookieStr
+                        : (credential ?? "");
+                }
                 else
                     _settings.XunleiPanToken = credential;
                 _settings.ActivePanKind = (int)kind;
@@ -2208,9 +2470,21 @@ namespace GeZi
                 }
                 if (!string.IsNullOrEmpty(acctKey))
                 {
-                    AccountStore.Save(acctKey, _settings.Who, credentialForArchive ?? "", (int)kind);
-                    // 同上：这次登录的账号即这家网盘的主账号
-                    AccountStore.SetPrimary((int)kind, acctKey);
+                    // 百度（2026-11-30）：账号档案必须落到**自己家的子目录**（accounts/baidu/）。
+                    // 账号存储层现在还没加 baidu 分支 → 百度会被当成夸克处理，档案落进
+                    // accounts/quark/，于是「夸克列表里混进百度账号」「百度列表里混进夸克账号」。
+                    // 存储层补上分支之前，这里先不落档案（登录态本身在配置文件里，不受影响），
+                    // 补上之后自动恢复 —— 不需要再改这里的代码。
+                    if (kind == PanKind.Baidu && !BaiduArchiveDirReady())
+                    {
+                        LogDetail("百度账号档案暂未保存：账号存储层还没有 baidu 子目录（登录态已写入配置）。");
+                    }
+                    else
+                    {
+                        AccountStore.Save(acctKey, _settings.Who, credentialForArchive ?? "", (int)kind);
+                        // 同上：这次登录的账号即这家网盘的主账号
+                        AccountStore.SetPrimary((int)kind, acctKey);
+                    }
                 }
                 // 校验那一步可能已经轮换过 refresh_token，这里再同步一次
                 PersistProviderToken();

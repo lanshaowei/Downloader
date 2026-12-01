@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
@@ -52,6 +53,10 @@ namespace GeZi.Providers.Shared
 
         private static readonly Regex XunleiHost =
             new Regex(@"^(?:[\w-]+\.)*xunlei\.com$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        // 百度网盘：pan.baidu.com（分享）/ yun.baidu.com（老域名）
+        private static readonly Regex BaiduHost =
+            new Regex(@"^(?:[\w-]+\.)*baidu\.com$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // ---- 分享 ID ----
         // 夸克/UC/阿里/迅雷都是 /s/{id}；id 允许字母数字下划线与短横。
@@ -106,6 +111,20 @@ namespace GeZi.Providers.Shared
                 RawUrl = text,
             };
 
+            // 百度网盘的分享短码形态与其它家不同：
+            // 链接是 /s/1{22位}，而服务端接口（share/init?surl=）要的是**去掉开头的 1** 之后那 22 位。
+            // 不剥掉的话 share/init 会一直返回「链接不存在」。
+            // （LinkSwift 的百度实现同样是 pathname 末段去掉前导 1。）
+            //
+            // ⚠️ 只在**正好 23 位**时剥：22 位短码本身可能以 1 开头，
+            //    无条件剥会把合法短码改坏 —— 那是"别的网盘的分享 ID 叫 pwd1234"同一类坑。
+            if (result.Kind == PanKind.Baidu
+                && result.ShareId.Length == 23
+                && result.ShareId[0] == '1')
+            {
+                result.ShareId = result.ShareId.Substring(1);
+            }
+
             // 子目录 fid（只有夸克/UC 用得上；其它网盘忽略）
             var fm = StartFid.Match(uri.AbsoluteUri);
             if (fm.Success)
@@ -137,6 +156,7 @@ namespace GeZi.Providers.Shared
             if (UcHost.IsMatch(host)) return PanKind.Uc;
             if (AliyunHost.IsMatch(host)) return PanKind.Aliyun;
             if (XunleiHost.IsMatch(host)) return PanKind.Xunlei;
+            if (BaiduHost.IsMatch(host)) return PanKind.Baidu;
             return null;
         }
 
@@ -152,7 +172,7 @@ namespace GeZi.Providers.Shared
 
             // 没有协议头时，按域名特征补一个（用户常直接粘 "pan.quark.cn/s/xxx"）
             var bare = Regex.Match(text,
-                @"(?:[\w-]+\.)*(?:quark\.cn|uc\.cn|aliyundrive\.com|alipan\.com|xunlei\.com)/[^\s""'<>，。；、）】]+",
+                @"(?:[\w-]+\.)*(?:quark\.cn|uc\.cn|aliyundrive\.com|alipan\.com|xunlei\.com|baidu\.com)/[^\s""'<>，。；、）】]+",
                 RegexOptions.IgnoreCase);
             if (bare.Success)
                 return "https://" + bare.Value.TrimEnd('.', ',', ';', ')', ']', '}');
@@ -169,6 +189,7 @@ namespace GeZi.Providers.Shared
                 case PanKind.Uc: return "UC网盘";
                 case PanKind.Aliyun: return "阿里云盘";
                 case PanKind.Xunlei: return "迅雷云盘";
+                case PanKind.Baidu: return "百度网盘";
                 default: return kind.ToString();
             }
         }

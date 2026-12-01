@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -842,7 +843,7 @@ namespace GeZi
             if (!FromShare)
                 return PendingSource.OwnDrive;
 
-            if (PanKindValue == 2 || PanKindValue == 3)
+            if (PanKindValue == 2 || PanKindValue == 3 || PanKindValue == 4)
                 return PendingSource.ShareProvider;
 
             return string.IsNullOrEmpty(SavedFid)

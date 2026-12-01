@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -1870,10 +1871,15 @@ namespace GeZi
                 //    迅雷内部是「转存到自己网盘的临时目录 → 取直链 → 立刻删掉」，
                 //    阿里走 get_share_link_download_url。这些差异全部封装在 provider 里，
                 //    上层只需要把「从分享取链」这个意图交给它，不要在这里替它做转存决策。
-                // ⚠️ 只把**阿里 / 迅雷**分流出去。UC 不在此列：UC 与夸克同源，
+                // ⚠️ 只把**阿里 / 迅雷 / 百度**分流出去。UC 不在此列：UC 与夸克同源，
                 //    走的就是下面这套夸克链路（只是 Cookie 与域名换成 UC 的，
                 //    见 OnParseClick 里 _shareClient 的构造），转存 / 免转存两条路都通。
-                if (_panKind == PanKind.Aliyun || _panKind == PanKind.Xunlei)
+                //    百度（2026-11-30）也要分流：它的「免转存优先、失败回退转存」同样
+                //    封装在 BaiduClient.GetShareDownloadLinksAsync 里，
+                //    落到下面的夸克链路（SaveAndGetItemsAsync 走夸克 sharepage/save）
+                //    必然失败。
+                if (_panKind == PanKind.Aliyun || _panKind == PanKind.Xunlei
+                    || _panKind == PanKind.Baidu)
                 {
                     LogDetail("按「" + PanUrlParser.DisplayNameOf(_panKind) + "」的取链方式入队。");
                     return await NoSaveGetItemsAsync(files, ct);

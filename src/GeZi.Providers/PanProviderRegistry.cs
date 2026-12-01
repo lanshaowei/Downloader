@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
@@ -23,6 +24,7 @@ using GeZi.Providers.Quark;
 using GeZi.Providers.Uc;
 using GeZi.Providers.Aliyun;
 using GeZi.Providers.Xunlei;
+using GeZi.Providers.Baidu;
 
 namespace GeZi.Providers
 {
@@ -83,6 +85,16 @@ namespace GeZi.Providers
         /// </summary>
         public string DeviceId { get; set; } = "";
 
+        /// <summary>
+        /// 百度网盘 Cookie（含 <c>BDUSS</c>，登录态）。
+        /// <para>
+        /// 百度与夸克/UC 一样是「Cookie 鉴权」，但字段名完全不同：
+        /// 夸克是 <c>__puus</c>，百度是 <c>BDUSS</c>。
+        /// 混用会直接 401/errno 异常。
+        /// </para>
+        /// </summary>
+        public string BaiduCookie { get; set; } = "";
+
         public bool HasAny
         {
             get
@@ -91,7 +103,8 @@ namespace GeZi.Providers
                     || !string.IsNullOrEmpty(UcCookie)
                     || !string.IsNullOrEmpty(RefreshToken)
                     || !string.IsNullOrEmpty(AccessToken)
-                    || !string.IsNullOrEmpty(PanToken);
+                    || !string.IsNullOrEmpty(PanToken)
+                    || !string.IsNullOrEmpty(BaiduCookie);
             }
         }
     }
@@ -108,7 +121,7 @@ namespace GeZi.Providers
         /// <summary>所有支持的网盘（顺序即 UI 展示顺序）。</summary>
         public static readonly PanKind[] All =
         {
-            PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei,
+            PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu,
         };
 
         /// <summary>
@@ -138,6 +151,10 @@ namespace GeZi.Providers
                     // 夸克复用已验证的 QuarkClient，用适配器接入统一接口（不重写网络逻辑）。
                     // 注意用 QuarkCookie 而不是 UcCookie —— 两者是不同的登录态。
                     return new QuarkProviderAdapter(cred.QuarkCookie);
+
+                case PanKind.Baidu:
+                    // 百度：Cookie（BDUSS）鉴权。取链与下载是两套 UA，见 PanClientProfile。
+                    return new BaiduClient(cred.BaiduCookie);
 
                 default:
                     throw new ArgumentOutOfRangeException("kind");
@@ -194,6 +211,21 @@ namespace GeZi.Providers
                         Note = "取直链需要极验验证码 token —— 客户端会自动申请，无需用户手动操作；"
                              + "分享文件需先转存到自己的网盘再取链，取完立即清理。",
                     };
+                case PanKind.Baidu:
+                    return new PanCapabilities
+                    {
+                        // 免转存优先：/api/sharedownload 能出 dlink 就绝不转存。
+                        // 出不来（非会员 / 超大文件）才回退到「转存到自己网盘再取链」。
+                        TransferFree = true,
+                        NeedsCaptcha = false,
+                        NeedsSignature = false,
+                        SupportsPasscode = true,
+                        SupportsSubFolder = true,
+                        RequiresLogin = true,
+                        Note = "免转存取链优先，失败自动回退「转存到自己网盘再取链」；"
+                             + "非会员账号或超大文件可能只能走转存路径。"
+                             + "下载直链的 UA 必须是 pan.baidu.com（否则 >50MB 会 403）。",
+                    };
                 default:
                     return new PanCapabilities();
             }
@@ -211,6 +243,8 @@ namespace GeZi.Providers
                     return "refresh_token（阿里云盘开放平台/网页登录后取得）";
                 case PanKind.Xunlei:
                     return "pan_token + x-captcha-token（后者需在浏览器过完滑块验证）";
+                case PanKind.Baidu:
+                    return "BDUSS Cookie（百度网盘登录态，从浏览器开发者工具复制）";
                 default:
                     return "";
             }

@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -256,6 +257,58 @@ namespace GeZi
                 case PanKind.Uc: OnUcWebLogin(this, new RoutedEventArgs()); break;
                 case PanKind.Aliyun: OnAliyunWebLogin(this, new RoutedEventArgs()); break;
                 case PanKind.Xunlei: OnXunleiWebLogin(this, new RoutedEventArgs()); break;
+                // 百度（2026-11-30 起）：和其它网盘一样做**内嵌登录**。
+                // 原来这里开系统浏览器让用户手动复制 BDUSS，实测那串经常只有 BDUSS、
+                // 缺 BDCLND，导致登录后取不到 bdstoken —— 用户看着就像「凭证一次性」。
+                // 内嵌登录把整串 Cookie 直接读回来，一次就对。
+                case PanKind.Baidu: OnBaiduWebLogin(this, new RoutedEventArgs()); break;
+            }
+        }
+
+
+        /// <summary>
+        /// 百度内嵌登录：开 WebView2 窗口加载百度网盘，登录成功后自动把整串 Cookie 读回来。
+        /// <para>
+        /// 🚨 2026-11-30 加这个的原因：原来百度走的是「打开系统浏览器 + 用户手动复制 BDUSS」。
+        /// 实测这条路体验很差 —— 用户复制的那一串通常**只有 BDUSS**，
+        /// 没有 BDCLND / BAIDUID，于是 bdstoken 取不到、昵称取不到，
+        /// 表现出来就是「粘了也登不上」，很容易被误判成「BDUSS 是一次性的」。
+        /// </para>
+        /// <para>
+        /// 内嵌登录直接把窗口里的**整串** Cookie 读出来（含 BDCLND），
+        /// 再走 <c>BaiduClient.ValidateAsync</c> 做真实接口校验 —— 不靠猜。
+        /// </para>
+        /// </summary>
+        private void OnBaiduWebLogin(object sender, RoutedEventArgs e)
+        {
+            if (!WebView2Runtime.IsInstalled)
+            {
+                ShowWebView2Missing("仍然可以在下方输入框里手动粘贴 Cookie。");
+                return;
+            }
+
+            try
+            {
+                var win = new WebLoginWindow(PanKind.Baidu,
+                    cookie =>
+                    {
+                        if (BaiduCookieBox != null)
+                            BaiduCookieBox.Text = cookie;
+                        ApplySettings();
+                        Log("百度网盘 内嵌登录成功，凭证已保存。");
+                    },
+                    msg => LogDetail(msg),
+                    // 卡片上的「内嵌登录」不清 Cookie —— 内嵌浏览器 profile 里已有的
+                    // 百度会话可以直接复用，省得每次都重新扫码。
+                    clearSessionOnStart: false)
+                {
+                    Owner = this,
+                };
+                win.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                Log("打开百度内嵌登录失败: " + ex.Message);
             }
         }
 
@@ -482,6 +535,9 @@ namespace GeZi
                 // 阿里：用户未提供，保持官网首页（注册入口在那里）
                 case PanKind.Aliyun:
                     return "https://www.alipan.com/";
+                // 百度：网盘主界面（登录入口在那里，登录后复制 BDUSS 即可）
+                case PanKind.Baidu:
+                    return "https://pan.baidu.com/disk/main";
                 default:
                     return "https://pan.quark.cn/";
             }

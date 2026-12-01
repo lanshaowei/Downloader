@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
@@ -33,6 +34,14 @@ namespace GeZi.Core.Api
         Aliyun = 2,
         /// <summary>迅雷云盘（pan.xunlei.com）。</summary>
         Xunlei = 3,
+        /// <summary>
+        /// 百度网盘（pan.baidu.com）。
+        /// <para>
+        /// 2026-11-30 新增。协议来源：refs/LinkSwift（AGPL-3.0）的百度实现
+        /// （PCS 直链 + 免转存取链），分享列表/提取码/转存/清理按百度公开 Web API 补齐。
+        /// </para>
+        /// </summary>
+        Baidu = 4,
     }
 
     /// <summary>

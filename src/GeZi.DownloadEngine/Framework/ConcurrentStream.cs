@@ -439,7 +439,7 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         return a.EndOffset.CompareTo(b.EndOffset);
     }
 
-    private async Task WriteSegmentAsync(long position, byte[] data, int offset, int length)
+    private Task WriteSegmentAsync(long position, byte[] data, int offset, int length)
     {
         // 🚨 _stream（FileStream）不是线程安全的，必须把「定位 + 写」和 FlushAsync 串行化。
         // 2026-10-24 实测：续传保存器每 3 秒调一次 Storage.FlushAsync()，
@@ -454,7 +454,7 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
             _stream.Write(data, offset, length);
         }
 
-        return;
+        return Task.CompletedTask;
     }
 
     public long Seek(long offset, SeekOrigin origin)

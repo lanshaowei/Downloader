@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
@@ -99,7 +100,7 @@ namespace GeZi
             var groups = new List<ExportPanGroup>();
             var listPanel = new StackPanel { Orientation = Orientation.Vertical };
 
-            foreach (var kind in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei })
+            foreach (var kind in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu })
             {
                 var g = new ExportPanGroup
                 {
@@ -436,6 +437,7 @@ namespace GeZi
                 case PanKind.Uc: return "uc";
                 case PanKind.Aliyun: return "aliyun";
                 case PanKind.Xunlei: return "xunlei";
+                case PanKind.Baidu: return "baidu";
                 default: return "";
             }
         }

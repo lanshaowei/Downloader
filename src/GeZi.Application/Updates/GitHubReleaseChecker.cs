@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -26,7 +27,7 @@ namespace GeZi.Services
 {
     /// <summary>
     /// 查 GitHub Releases 的「最新发布」（2026-10-18 新一代检查更新）。
-    /// 项目已开源（github.com/huaotem-bot/GeZi-downloader），
+    /// 项目已开源（github.com/lanshaowei/Downloader），
     /// Release 天然带 tag_name（版本号）、body（更新说明）、html_url（下载页），
     /// 不依赖夸克登录态、不写用户网盘、无中转清理 —— 旧那套网盘更新源整套退役。
     /// GitHub API 对没有 User-Agent 的请求直接 403。
@@ -36,10 +37,10 @@ namespace GeZi.Services
     public sealed class GitHubReleaseChecker
     {
         /// <summary>仓库归属（与 README 的开源地址一致）。</summary>
-        public const string RepoOwner = "huaotem-bot";
+        public const string RepoOwner = "lanshaowei";
 
         /// <summary>仓库名（与 README 的开源地址一致）。</summary>
-        public const string RepoName = "GeZi-downloader";
+        public const string RepoName = "Downloader";
 
         /// <summary>最新发布接口（GitHub 固定语义：永远指向 latest release）。</summary>
         public const string LatestApiUrl =

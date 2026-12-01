@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
@@ -31,6 +32,7 @@ using GeZi.Providers.Quark;
 using GeZi.Providers.Uc;
 using GeZi.Providers.Aliyun;
 using GeZi.Providers.Xunlei;
+using GeZi.Providers.Baidu;
 using GeZi.Providers.Shared;
 using GeZi.Providers.Qr;
 
@@ -428,6 +430,8 @@ namespace GeZi
                 // 停在老的 aliyundrive.com/sign/in 上会读不到令牌。
                 case PanKind.Aliyun: return "https://www.alipan.com/drive";
                 case PanKind.Xunlei: return "https://pan.xunlei.com/";
+                // 百度：落网盘首页，登录后 Cookie 里会出现 BDUSS / BDCLND。
+                case PanKind.Baidu: return BaiduConstants.LoginUrl;
                 default: return "https://pan.quark.cn/";
             }
         }
@@ -677,10 +681,10 @@ namespace GeZi
         /// 读不到令牌时把存储结构记一次日志（只记一次：轮询每两秒一次，否则刷屏）。
         /// 站点改版换 key 名时，这一行就能直接指出新 key，不用再猜。
         /// </summary>
-        private async Task DumpStorageKeysOnceAsync()
+        private Task DumpStorageKeysOnceAsync()
         {
             if (_diagLogged)
-                return;
+                return Task.CompletedTask;
             _diagLogged = true;
             try
             {
@@ -694,6 +698,8 @@ namespace GeZi
             {
                 // 诊断失败不影响主流程
             }
+
+            return Task.CompletedTask;
         }
 
         /// <summary>
@@ -1174,6 +1180,14 @@ namespace GeZi
                         "https://pan.xunlei.com",
                         "https://api-pan.xunlei.com",
                     };
+                case PanKind.Baidu:
+                    // 百度网盘的登录态挂在 .baidu.com 下（BDUSS / BDCLND / BAIDUID / STOKEN），
+                    // 所以要同时读泛域和具体域 —— 只读 pan.baidu.com 会漏掉一部分。
+                    return new[]
+                    {
+                        "https://baidu.com",
+                        "https://pan.baidu.com",
+                    };
                 default:
                     return new[] { "https://pan.quark.cn" };
             }
@@ -1192,6 +1206,10 @@ namespace GeZi
                     // 免得每 1.5 秒白跑一次网络校验。
                     return cookie.IndexOf(UcConstants.CookiePus, StringComparison.Ordinal) >= 0
                         && cookie.IndexOf(QuarkConstants.LoginCookieKey, StringComparison.Ordinal) >= 0;
+                case PanKind.Baidu:
+                    // 百度只要有 BDUSS 就算登录态成立 —— BDCLND 有更好（能直接推 bdstoken），
+                    // 但它在某些登录路径下不一定下发，不能拿它当硬门槛。
+                    return cookie.IndexOf(BaiduConstants.CookieKeyBduss, StringComparison.Ordinal) >= 0;
                 default:
                     // 其它网盘暂时只要求非空，交给真实校验判定
                     return cookie.Length > 20;
@@ -1245,6 +1263,8 @@ namespace GeZi
                     return UcConstants.CookiePus + " / " + UcConstants.CookiePuus;
                 case PanKind.Quark:
                     return UcConstants.CookiePus + " / " + QuarkConstants.LoginCookieKey;
+                case PanKind.Baidu:
+                    return BaiduConstants.CookieKeyBduss;
                 default:
                     return "登录凭证";
             }
@@ -1265,6 +1285,14 @@ namespace GeZi
                     {
                         var (qok, qnick) = await q.ValidateAsync().ConfigureAwait(true);
                         return (qok, qok ? qnick : "", qok ? "" : "Cookie 校验未通过（可能未登录或已过期）");
+                    }
+                case PanKind.Baidu:
+                    // 百度：走真实接口校验（/api/quota 拿 errno，gettemplatevariable 拿昵称）。
+                    // 这是「真登录」而不是「Cookie 看着像」—— 比用户自己粘贴可靠。
+                    using (var b = new BaiduClient(cookie))
+                    {
+                        var (bok, bnick) = await b.ValidateAsync().ConfigureAwait(true);
+                        return (bok, bok ? bnick : "", bok ? "" : (b.LastError ?? "Cookie 校验未通过"));
                     }
                 default:
                     // 其它网盘：先按"拿到 Cookie"接受（阿里/迅雷用的是 token 不是 Cookie，
@@ -1330,7 +1358,9 @@ namespace GeZi
                 ? "需要同时包含 __pus 与 __puus。获取方式：登录 drive.uc.cn → F12 → Application → Cookies → 复制整串。"
                 : kind == PanKind.Quark
                     ? "需要同时包含 __pus 与 __puus。获取方式：登录 pan.quark.cn → F12 → Application → Cookies → 复制整串。"
-                    : "请粘贴完整的凭证串。";
+                    : kind == PanKind.Baidu
+                        ? "需要包含 BDUSS，最好整串复制（含 BDCLND）。获取方式：登录 pan.baidu.com → F12 → Application → Cookies → 复制整串。"
+                        : "请粘贴完整的凭证串。";
 
             var body = new Grid { Margin = new Thickness(0, 10, 0, 0) };
             body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

@@ -2,6 +2,13 @@ name: build
 
 # 零 NuGet 项目：只需 .NET SDK + windows runner 自带的 .NET Framework 4.8。
 # 门槛很明确 —— 0 警告 0 错误 + 自测全过。
+#
+# ⚠️ 2026-12-01（衍生分支）：原上游 CI 用 `dotnet restore GeZi.slnx`，
+#    但 .slnx（XML 方案文件）要 **.NET 9+ SDK** 才认；.NET 8 SDK 直接报
+#    MSB4068「无法识别元素 <Solution>」⇒ Restore 步骤必挂，CI 恒红。
+#    这里改成按 .csproj 逐个构建：.NET 8 SDK 就能跑，
+#    且与本地「dotnet build src\GeZi\GeZi.csproj」的验证路径完全一致。
+#    （GeZi.slnx 仍保留在仓库里，.NET 9+ SDK 下可直接用。）
 
 on:
   push:
@@ -30,13 +37,21 @@ jobs:
       # 2.4.0 起引入 Microsoft.Web.WebView2（多网盘内嵌登录），需要还原这一个 NuGet 包。
       # 其余第三方库仍是固化 DLL，不需要还原。
       - name: Restore
-        run: dotnet restore GeZi.slnx
+        run: |
+          dotnet restore src/GeZi/GeZi.csproj
+          dotnet restore tests/GeZi.SelfTest/GeZi.SelfTest.csproj
 
       - name: Build (Release, warnings as errors)
         run: >
-          dotnet build GeZi.slnx -c Release -t:Rebuild --no-restore
+          dotnet build src/GeZi/GeZi.csproj -c Release -t:Rebuild --no-restore
           -nodeReuse:false -m:1 -p:UseSharedCompilation=false
           -p:TreatWarningsAsErrors=true
+
+      - name: Build self test (Release, warnings as errors)
+        run: >
+          dotnet build tests/GeZi.SelfTest/GeZi.SelfTest.csproj -c Release
+          -t:Rebuild --no-restore -nodeReuse:false -m:1
+          -p:UseSharedCompilation=false -p:TreatWarningsAsErrors=true
 
       - name: Self test
         run: dotnet run --project tests/GeZi.SelfTest/GeZi.SelfTest.csproj -c Release --no-build
@@ -54,4 +69,4 @@ jobs:
         with:
           name: GeZi-release
           path: artifacts/**
-          if-no-files-found: error
+        if-no-files-found: error

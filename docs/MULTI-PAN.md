@@ -1,4 +1,4 @@
-# 多网盘支持（夸克 / UC / 阿里云盘 / 迅雷云盘）
+# 多网盘支持（夸克 / UC / 阿里云盘 / 迅雷云盘 / 百度网盘）
 
 本文记录四个网盘的接入状态、**实测结论**、以及如何用自己的账号验证。
 所有结论都来自真实请求，不是推测。
@@ -139,6 +139,93 @@ pan.quark.cn（对照）    → 连接被强制关闭 ❌
 UC 在登录态无效时会返回 **HTML 登录页**而不是 JSON。实现里专门识别这种情况，
 给出「登录态无效或已过期，请重新登录后更新 Cookie」的提示，
 而不是让用户看到「接口返回了无法解析的内容」这种无从下手的信息。
+
+### 3.5 百度网盘（2026-11-30 新增，2026-12-01 真机重校）
+
+协议起点：[refs/LinkSwift](https://github.com/hmjz100/LinkSwift)（同为 AGPL-3.0）的百度实现。
+但 **2026-12-01 在真实账号上逐条对照后，把分享链路整个换掉了** ——
+LinkSwift 那套（以及更老的 `share/init`）现在已经被百度风控挡住。
+
+**先说被淘汰的那条**：`POST /share/init?surl={22位}`
+在已登录的 pan.baidu.com 上做同源 fetch，**直接 "Failed to fetch"**（连 HTTP 状态码都拿不到），
+PowerShell 无 Cookie 打过去是 403。现代前端 JS 里也搜不到这个端点。
+⇒ 它已被风控硬拦，**不要再实现**。
+
+现在真实的分享链路（全部在已登录会话上实测通过）：
+
+| 步骤 | 请求 | 关键参数 |
+| --- | --- | --- |
+| 提取码校验（可选） | `POST /share/verify?surl={22位}` | body `pwd=`；返回 `{errno, randsk}` |
+| 列**分享根目录** | `GET /share/list?shorturl={22位}&root=1` | 响应带 `share_id` / `uk` / `title` / `cur_total` / `list` |
+| 列**分享内子目录** | `GET /share/list?uk=&shareid=&dir={绝对路径}` | **不能带 `root`** |
+| 取链签名 | `GET /share/tplconfig?fields=sign,timestamp` | `surl={带 1 的 23 位}`；返回 `data.sign` / `data.timestamp` |
+| 免转存直链 | `POST /api/sharedownload?sign=&timestamp=` | body `product=share&uk=&primaryid=&fid_list=[数字数组]&path_list=[路径数组]` |
+
+必须记住的规矩：
+
+1. **`/share/list` 有两种互斥的请求形态，参数给错就静默退回根目录。**
+   - 根目录：`shorturl={22位}` + `root=1`（`root` 是必需标记，缺了直接 `errno 2`）；
+   - 子目录：`uk` + `shareid` + `dir={绝对路径}`，**绝对不能带 `root`** ——
+     带了只会拿回根目录那份列表，用户看着像"进不去子目录"。
+   官方前端的子目录请求长这样（真机抓包）：
+   ```
+   /share/list?uk=<分享者uid>&shareid=<分享id>&sekey=…&is_from_web=true
+              &dir=%2F<分享内目录>&page=1&num=100&order=name&desc=0
+              &showempty=0&view_mode=1&web=1&channel=chunlei&app_id=250528
+              &clienttype=0&bdstoken=…&logid=…
+   ```
+   ⇒ 这套形态被 `tests/GeZi.SelfTest/BaiduContractTest.cs` 用 mock 服务器钉死了（47 条断言）。
+2. **取链与下载是两套 UA**（五家里只有百度这样）。
+   取链走网页会话，用桌面 Chrome UA；下载直链的 UA 必须是字面量 `pan.baidu.com`。
+   原因见 LinkSwift 原文：「此服务直接访问超过 50MB 文件的直链会导致服务器回报 403，
+   如需访问，请修改用户代理(UA)为 "pan.baidu.com"」。
+   ⇒ **用浏览器 UA 下百度文件会 403**，这是百度最容易踩的坑。
+   （2026-12-01 实测：`pan.baidu.com` UA + Range 请求 → HTTP 206，字节数与文件大小一致。）
+3. **分享短码有两种形态**。链接是 `/s/1{22位}`。
+   `share/verify` / `share/list` 的短码是**不带 1** 的 22 位（官方前端 JS 明写
+   `e.shorturl = e.shorturl.slice(1)`），而 `share/tplconfig` 的 `surl` 要**带 1** 的 23 位。
+   写反了就是「链接不存在」。代码里统一收口到
+   `BaiduConstants.SurlForVerify` / `SurlForDownload`，别手拼。
+4. **`fid_list` 必须是纯数字数组** `[<fs_id>]`，**不是** `[{"fs_id":<fs_id>}]`。
+   发成对象数组服务端不认（`errno 2`），会被误判成"免转存不可用"，
+   白白掉进转存兜底，而转存那条路对无提取码的分享也会失败。
+5. **`sekey` = base64(randsk)**；**没有提取码的分享压根不需要 `sekey`/`extra`**。
+   官方前端在无提取码时连 `extra` 字段都不带（早前按"规范"硬塞 `extra.sekey`，
+   候选为空时一次请求都没发，整条免转存链路直接哑掉）。
+   有提取码时：`share/verify` 拿到 `randsk` → base64 成 `sekey` →
+   `share/list` 带 `sekey=`、`sharedownload` 带 `extra={"sekey":…}`。
+6. **`bdstoken` 的接口路径是 `/api/gettemplatevariable`，不是 `/api/templatevariable`**。
+   🚨 2026-11-30 真机实测（已登录的 pan.baidu.com 上直接打）：
+   - `/api/templatevariable` → **HTTP 404**（已下线）；
+   - `/api/gettemplatevariable?fields=["username","bdstoken"]` → `{"errno":0,"result":{…}}`，
+     **字段在 `result` 下，不在 `data` 下**。
+   代码里统一收口到 `BaiduConstants.TemplateVariablePath` 与
+   `BaiduConstants.ReadTemplateValue`（`result` → `data` 两套结构都兼容）。
+7. **登录态是 `BDUSS` Cookie**，整串都要（`BDUSS` / `BAIDUID` / 有 `BDCLND` 更好）。
+   只带 `BDUSS` 会被回 HTTP 400 + `{"errno":-6,"errmsg":"用户未登录"}`。
+   2026-11-30 起走**内嵌登录**（和 UC / 夸克 / 阿里 / 迅雷同一套 WebView2 窗口）：
+   软件内打开百度网盘，登录成功后自动把整串 Cookie 读出来，再用真实接口校验。
+8. **响应体的自动解压要自己做**。百度的风控页会带 `Content-Encoding: gzip` 头，
+   但正文根本不是合法 gzip —— .NET 的 `AutomaticDecompression` 会抛
+   `InvalidDataException`（"解码时找到无效数据"），**把真正的 HTTP 403 状态码整个盖掉**，
+   用户看到的是一句看不懂的解码错误。⇒ 手动解压，解不开就按原文用
+   （`BaiduClient.ReadBodyAsync`）。
+
+取链策略是**免转存优先、失败自动回退转存**：
+
+- 先 `share/tplconfig` 取 `sign`/`timestamp`，再 `api/sharedownload` 取免转存 dlink；
+- 该接口一次只能查一个 fs_id，且对频率敏感（逐个查、间隔 1 秒）；
+- 拿不到 dlink（`list` 返回字符串 = 「需保存到网盘后下载」，非会员账号或超大文件常见）
+  → 自动转存到 `/apps/GeZi/{短码}` → `xpan/multimedia?method=filemetas&dlink=1` 换直链 →
+  下载结束后由 `CleanupStoredAsync` 清掉转存副本。
+
+> ⚠️ 转存兜底对**没有提取码的分享**常常直接 `errno 2`：它要分享的 `sekey`
+> （网页端是从分享页的 `BDCLND` cookie 拿的），我们只有账号 Cookie、拿不到那个值。
+> 免转存路径不受影响；真要转存时，错误提示会说明"只有转存这一条路不可用"。
+
+并发上刻意保守：**每任务默认 8 条连接，整网盘总预算 64 条**
+（`PanConnBudget.Baidu`）。理由是百度直链对**账号/IP 的并发连接数**有风控，
+连接一多直接 403 而不是降速；免费账号直链本身限速就狠，多连接几乎没有收益。
 
 ## 四、用你自己的账号验证
 

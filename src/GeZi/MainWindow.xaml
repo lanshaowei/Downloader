@@ -2566,9 +2566,9 @@
                 <!-- ============ 登录 ============ -->
                 <!-- 2026-11-01 重建：原登录 Tab 在恢复 git 版本时结构丢失，
                      这里按当前 C# 代码（MainWindow.Account.cs）实际引用的控件名重建：
-                       Quark/Uc/Aliyun/Xunlei 四张卡 + PanStatusText/PanHintText
-                       + 四个 *PastePanel（手动粘贴通栏）+ PanPasteRow/PanPasteLabel
-                       + UcCookieBox / AliyunTokenBox / XunleiTokenBox
+                       Quark/Uc/Aliyun/Xunlei/Baidu 五张卡 + PanStatusText/PanHintText
+                       + 五个 *PastePanel（手动粘贴通栏）+ PanPasteRow/PanPasteLabel
+                       + UcCookieBox / AliyunTokenBox / XunleiTokenBox / BaiduCookieBox
                        + *WebLoginBtn / *VerifyBtn / ImportCookieBtn / ImportCookieFileBtn
                      🚨 用户要求「填满整个空白地方」：
                        ScrollViewer 必须 HorizontalContentAlignment=Stretch（默认 Left 会让内层对齐失效），
@@ -2607,13 +2607,18 @@
                                     </Grid>
                                     <TextBlock Style="{StaticResource TertiaryText}" FontSize="11"
                                                TextWrapping="Wrap" Margin="0,0,0,14"
-                                               Text="四家可同时登录。登录失败可以重试，或点「登录账号」换一种方式。凭证只加密存在本机，不外传。"/>
+                                               Text="五家可同时登录。登录失败可以重试，或点「登录账号」换一种方式。凭证只加密存在本机，不外传。"/>
 
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <!-- 2026-11-30 新增百度网盘：第五家网盘。
+                                                 五列等宽，卡片内容都是「标题+状态 / 一行说明 / 按钮」，
+                                                 加一列只是让每列窄 20%，文字本来就是可换行的（TextWrapping），
+                                                 按钮都是 HorizontalAlignment="Stretch"，不会横向溢出。 -->
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
 
@@ -2763,7 +2768,9 @@
                                         </Border>
 
                                         <!-- ④ 迅雷云盘 -->
-                                        <Border Grid.Column="3" Style="{StaticResource PanCardDivider}">
+                                        <!-- 2026-11-30：右侧补 8px 外边距 —— 后面多了第五张卡（百度），
+                                             原来第四张是最后一张所以没有右边距。 -->
+                                        <Border Grid.Column="3" Style="{StaticResource PanCardDivider}" Margin="0,0,8,0">
                                             <StackPanel>
                                                 <Grid>
                                                     <TextBlock Text="迅雷云盘" FontSize="12" FontWeight="SemiBold"
@@ -2806,6 +2813,50 @@
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
+
+                                        <!-- ⑤ 百度网盘（2026-11-30 新增，第五家网盘）
+                                             ⚠️ 百度**没有内嵌登录**：它的扫码走 passport 的二维码 +
+                                             验证码流程，协议各家差异大、变动频繁，做成内嵌窗口
+                                             很容易过阵子就失效。所以统一走「浏览器登录 → 复制
+                                             BDUSS → 粘回登录页」，与 UC 的「粘贴 Cookie」同一套路。
+                                             ⇒ 本卡的按钮只有两个：展开粘贴区 + 打开网盘。 -->
+                                        <Border Grid.Column="4" Style="{StaticResource PanCardDivider}">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <TextBlock Text="百度网盘" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    <TextBlock x:Name="BaiduPanStatusText" Text="未登录"
+                                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                               FontSize="11.5" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                </Grid>
+                                                <TextBlock x:Name="BaiduPanHintText" Text="内嵌登录或粘贴 Cookie"
+                                                           FontSize="11" Margin="0,4,0,0"
+                                                           LineHeight="15" LineStackingStrategy="BlockLineHeight"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                <Button Content="账号列表"
+                                                        Click="OnOpenAccounts" Tag="Baidu"
+                                                        Style="{StaticResource SecondaryButton}"
+                                                        FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                        HorizontalAlignment="Stretch"
+                                                        ToolTip="查看已登录的账号，切换或移除"/>
+                                                <!-- 百度内嵌登录：软件内开百度网盘，登录成功后自动捕获整串 Cookie -->
+                                                <Button Content="内嵌登录"
+                                                        Click="OnBaiduWebLogin"
+                                                        Style="{StaticResource SecondaryButton}"
+                                                        FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                        HorizontalAlignment="Stretch"
+                                                        ToolTip="在软件内打开百度网盘并登录，登录成功后自动捕获并保存凭证"/>
+                                                <!-- 展开下方的 Cookie 输入框（点击可收起） -->
+                                                <Button Content="手动粘贴 Cookie"
+                                                        Click="OnTogglePanPaste" Tag="Baidu"
+                                                        Style="{StaticResource SecondaryButton}"
+                                                        FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                        HorizontalAlignment="Stretch"
+                                                        ToolTip="展开 Cookie 输入框：登录 pan.baidu.com 后按 F12 → Application → Cookies → 复制整串（含 BDUSS 与 BDCLND）"/>
+                                            </StackPanel>
+                                        </Border>
                                     </Grid>
 
                                     <!-- 🚨🚨 2026-11-02（用户拍板）：**删除「手动粘贴」入口**。
@@ -2821,7 +2872,10 @@
                                            删掉控件 = 配置读写断链 = 登录态全丢。
                                          ⇒ 正确做法：保留控件、整块**永久隐藏**（IsHitTestVisible=False
                                            + Height=0 + Collapsed），用户看不到，代码照常读写。
-                                         ⚠️ 若将来要彻底移除，必须先改掉上面四处读写点。 -->
+                                         ⚠️ 若将来要彻底移除，必须先改掉上面四处读写点。
+                                         ⚠️ 2026-11-30 新增百度网盘：它是**唯一例外** ——
+                                           百度没有内嵌登录，凭证只能由用户粘贴 BDUSS，
+                                           所以 SetPanPaste() 会只为百度把这一行显示出来。 -->
                                     <StackPanel x:Name="PanPasteRow" Visibility="Collapsed"
                                                 Height="0" IsHitTestVisible="False" Margin="0">
                                         <TextBlock x:Name="PanPasteLabel" FontSize="12" FontWeight="SemiBold"
@@ -2866,11 +2920,44 @@
                                                     FontSize="11" Padding="12,5" Margin="0,8,0,0"
                                                     HorizontalAlignment="Left"/>
                                         </StackPanel>
+                                        <!-- ⑤ 百度网盘（2026-11-30 新增）
+                                             结构照着 UC 那一块复制：输入框 + 「验证并登录」，
+                                             上面多一行说明（UC 那块没有是因为它的说明写在卡片提示里）。
+                                             ⚠️ 这一整行 PanPasteRow 从 2026-11-02 起是**永久隐藏**的
+                                             （四家网盘都靠内嵌登录拿凭证，用户看不到粘贴框）。
+                                             百度是唯一例外：它没有内嵌登录，只能靠用户粘贴 BDUSS ——
+                                             所以 SetPanPaste() 会**只为百度**把这一行显示出来。 -->
+                                        <StackPanel x:Name="BaiduPastePanel" Visibility="Collapsed">
+                                            <TextBlock Style="{StaticResource TertiaryText}" FontSize="11"
+                                                       TextWrapping="Wrap" Margin="0,0,0,6"
+                                                       Text="推荐用「内嵌登录」，自动捕获整串 Cookie。若手动粘贴：登录 pan.baidu.com → F12 → Application → Cookies → 复制整串（含 BDUSS 与 BDCLND）"/>
+                                            <TextBox x:Name="BaiduCookieBox" Style="{StaticResource AppTextBox}"
+                                                     LostFocus="OnSettingChanged" KeyDown="OnSettingKeyDown"
+                                                     ToolTip="内嵌登录会自动填好。手动粘贴时请复制整串 Cookie（含 BDUSS 与 BDCLND），只有 BDUSS 会取不到 bdstoken"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                                <Button x:Name="BaiduVerifyBtn" Content="验证并登录"
+                                                        Click="OnBaiduVerifyLogin"
+                                                        Style="{StaticResource PrimaryButton}"
+                                                        FontSize="11" Padding="12,5"/>
+                                                <Button Content="内嵌登录"
+                                                        Click="OnBaiduWebLogin"
+                                                        Style="{StaticResource GhostButton}"
+                                                        FontSize="11" Padding="8,5" Margin="10,0,0,0"
+                                                        VerticalAlignment="Center"
+                                                        ToolTip="在软件内打开百度网盘，登录成功后自动捕获并保存凭证"/>
+                                                <Button Content="浏览器打开"
+                                                        Click="OnBaiduOpenSite"
+                                                        Style="{StaticResource GhostButton}"
+                                                        FontSize="11" Padding="8,5" Margin="8,0,0,0"
+                                                        VerticalAlignment="Center"
+                                                        ToolTip="用系统浏览器打开百度网盘，登录后把整串 Cookie（含 BDUSS）复制回来粘贴"/>
+                                            </StackPanel>
+                                        </StackPanel>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
 
-                            <!-- 当前状态（四家网盘各自的登录/容量，2026-11-01 重建）
+                            <!-- 当前状态（各家网盘各自的登录/容量，2026-11-01 重建）
                                  每行由 C# 的 BuildPanStateRow() 动态生成，这里只放容器。 -->
                             <Border Style="{StaticResource SettingsCard}" HorizontalAlignment="Stretch" Margin="0,0,0,10">
                                 <StackPanel>

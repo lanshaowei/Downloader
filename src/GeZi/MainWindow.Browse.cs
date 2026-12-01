@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -584,8 +585,13 @@ namespace GeZi
                 _startFid = _curFid;
                 await LoadDirAsync(_curFid);
                 // 🚨 别对阿里/迅雷说「免转存」—— 它们必须转存才能取直链（用户已明确指出这句误导）。
+                // 百度（2026-12-01 真机验证）：免转存链路已实测跑通（直链 + 真实下载 206），
+                // 但超大文件/非会员仍可能被服务端要求先转存，所以文案要说「优先免转存」。
                 bool canFree = shareRef.Kind == PanKind.Quark || shareRef.Kind == PanKind.Uc;
-                Log("解析成功（" + panName + (canFree ? "，支持免转存" : "，下载时自动转存")
+                string modeText = shareRef.Kind == PanKind.Baidu
+                    ? "，优先免转存（不行再转存）"
+                    : (canFree ? "，支持免转存" : "，下载时自动转存");
+                Log("解析成功（" + panName + modeText
                     + "）。双击文件夹进入子目录；选中文件后点「下载选中」即可下载。");
                 // 从收藏夹点进来的（收藏的是分享里的某个文件）→ 进目录后自动定位到那个文件
                 TryDrillToFavoriteTarget();
@@ -641,6 +647,8 @@ namespace GeZi
             {
                 case PanKind.Aliyun: return "root";
                 case PanKind.Xunlei: return "";
+                // 百度网盘的「目录 id」其实是**路径**（/xxx/yyy），根目录用空串。
+                case PanKind.Baidu: return "";
                 default: return "0";
             }
         }
@@ -710,7 +718,7 @@ namespace GeZi
         /// 并删掉了本处理器，我们**不采纳**那个改动 —— 单击保持"选中"，双击才进目录。
         /// （该分支里"面包屑路径条可点击跳转"是独立功能，那个我们**采纳了**。）
         /// </summary>
-        private async void OnFileListDoubleClick(object sender, MouseButtonEventArgs e)
+        private void OnFileListDoubleClick(object sender, MouseButtonEventArgs e)
         {
             var item = FileList.SelectedItem as ShareFileItem;
             if (item == null || !item.IsDir)
@@ -830,6 +838,11 @@ namespace GeZi
                 //   完全不知道发生了什么。这里把原因也写进界面（空状态区），
                 //   并明确说"可以点刷新重试"，避免让人以为软件卡死。
                 Log("加载目录失败: " + ex.Message);
+                // ⚠️ 必须把异常类型与堆栈一起记下来：只记 Message 的话，
+                // 「未将对象引用设置到对象的实例」这种 NRE 完全看不出是哪一行炸的，
+                // 排查只能靠猜（2026-11-30 百度链路排查就是这么卡住的）。
+                LogDetail("加载目录失败详情: " + ex.GetType().FullName + " ｜ "
+                    + (ex.StackTrace ?? "(无堆栈)"));
                 try
                 {
                     _files.Clear();
@@ -898,6 +911,8 @@ namespace GeZi
                                 : (_settings.AliyunAccessToken ?? "");
                             break;
                         case PanKind.Xunlei: cred = _settings.XunleiPanToken ?? ""; break;
+                        // 百度：BDUSS Cookie（登录态）
+                        case PanKind.Baidu: cred = _settings.BaiduCookie ?? ""; break;
                         default: cred = _settings.Cookie ?? ""; break;
                     }
                 }

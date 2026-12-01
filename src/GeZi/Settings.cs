@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -80,8 +81,8 @@ namespace GeZi
         /// </summary>
         public int SpeedTier { get; set; } = 0;
 
-        // ---- 2026-11-05：四网盘各自的并发连接数 ----
-        // 0 = 未单独配置 → 回落 Threads（上面的回落基准）。这样老配置里没有这四个字段时
+        // ---- 2026-11-05：各网盘各自的并发连接数 ----
+        // 0 = 未单独配置 → 回落 Threads（上面的回落基准）。这样老配置里没有这几个字段时
         // 反序列化得 0，行为与升级前**完全一致**，不会一升级就变慢。
         // 非 0 时由 MainWindow.ThreadsFor(kind) 取用，并且仍会与服务端硬上限取 min
         // （迅雷 16 / 阿里 64 / UC 256 是实测阈值，不让用户配到自毁）。
@@ -89,6 +90,18 @@ namespace GeZi
         public int ThreadsUc { get; set; } = 0;
         public int ThreadsAliyun { get; set; } = 0;
         public int ThreadsXunlei { get; set; } = 0;
+
+        /// <summary>
+        /// 百度网盘单独的并发连接数。0 = 未单独配置 → 回落 <see cref="Threads"/>。
+        /// <para>
+        /// 为什么百度要给单独一项：百度免费账号的直链本身限速就狠，**多连接几乎没有收益**，
+        /// 反而容易被服务端判成「异常并发」而 403；所以默认值保守取 8
+        /// （见 <c>MainWindow.DefaultThreadsFor</c>）。会员账号可以在设置页
+        /// 「网盘线程设置」里按需调高。
+        /// </para>
+        /// <para>语义与上面四家一致：0 = 没单独配过，老配置读进来也是 0，行为不变。</para>
+        /// </summary>
+        public int ThreadsBaidu { get; set; } = 0;
 
         /// <summary>
         /// 目标在<b>机械盘</b>时的连接数上限（= 同时进行的 Range 请求数）。
@@ -247,6 +260,22 @@ namespace GeZi
 
         /// <summary>UC 网盘登录 Cookie（需含 __puus）。</summary>
         public string UcCookie { get; set; } = "";
+
+        /// <summary>
+        /// 百度网盘登录 Cookie（**必须含 <c>BDUSS</c>**）。
+        /// <para>
+        /// 为什么百度也走「粘贴凭证」而不是扫码登录：百度的扫码走 passport 的
+        /// 二维码 + 验证码流程，各家实现差异大、变动又频繁，做成内嵌窗口/自研扫码
+        /// 很容易过阵子就失效 —— 与其维护一个随时会坏的流程，不如和 UC 一样
+        /// 统一成「用户自己复制一串 Cookie 粘回来」，稳定且没有额外依赖。
+        /// <c>BDUSS</c> 就是百度网页版的登录态；取链时按 <c>pan.baidu.com</c> 的 UA 带上即可。
+        /// </para>
+        /// <para>
+        /// 与夸克/UC 的 Cookie 一样：**内存明文、落盘由 <see cref="SettingsStore"/>
+        /// 统一 DPAPI 加密**（能登我账号的东西绝不能明文写进配置文件）。
+        /// </para>
+        /// </summary>
+        public string BaiduCookie { get; set; } = "";
 
         /// <summary>
         /// 当前启用的是哪个网盘的账号（<c>PanKind</c> 的整数值：0 夸克、1 UC）。
@@ -613,6 +642,8 @@ namespace GeZi
             s.Cookie = SecretProtector.Unprotect(s.Cookie);
             // 多网盘凭证同样处理：这些是「能登我账号」的东西，绝不能明文落盘。
             s.UcCookie = SecretProtector.Unprotect(s.UcCookie);
+            // 百度 BDUSS 同样是「能登我账号」的长期凭证，必须加密落盘。
+            s.BaiduCookie = SecretProtector.Unprotect(s.BaiduCookie);
             s.AliyunRefreshToken = SecretProtector.Unprotect(s.AliyunRefreshToken);
             s.AliyunAccessToken = SecretProtector.Unprotect(s.AliyunAccessToken);
             s.XunleiPanToken = SecretProtector.Unprotect(s.XunleiPanToken);
@@ -690,6 +721,7 @@ namespace GeZi
             // 多网盘凭证：同样「内存明文、落盘加密」，Save 后必须原样还原，
             // 否则调用方手里的对象会被污染（下次再 Save 就会二次加密，解不回来）。
             string rawUcCookie = s.UcCookie;
+            string rawBaiduCookie = s.BaiduCookie;
             string rawAliToken = s.AliyunRefreshToken;
             string rawAliAccess = s.AliyunAccessToken;
             string rawXlToken = s.XunleiPanToken;
@@ -702,6 +734,7 @@ namespace GeZi
             {
                 s.Cookie = SecretProtector.Protect(rawCookie);
                 s.UcCookie = SecretProtector.Protect(rawUcCookie);
+                s.BaiduCookie = SecretProtector.Protect(rawBaiduCookie);
                 s.AliyunRefreshToken = SecretProtector.Protect(rawAliToken);
                 s.AliyunAccessToken = SecretProtector.Protect(rawAliAccess);
                 s.XunleiPanToken = SecretProtector.Protect(rawXlToken);
@@ -737,6 +770,7 @@ namespace GeZi
             {
                 s.Cookie = rawCookie;   // 还原内存明文，调用方拿到的对象不被污染
                 s.UcCookie = rawUcCookie;
+                s.BaiduCookie = rawBaiduCookie;
                 s.AliyunRefreshToken = rawAliToken;
                 s.AliyunAccessToken = rawAliAccess;
                 s.XunleiPanToken = rawXlToken;

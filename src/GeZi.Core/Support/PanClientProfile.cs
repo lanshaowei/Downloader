@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -178,8 +179,47 @@ namespace GeZi.Core.Support
                 UseOpenSsl = false,
             };
 
+            // ---------------- 百度网盘 ----------------
+            // 取链是网页会话身份（浏览器 UA），下载是客户端身份（pan.baidu.com）——
+            // 这是百度独有的双 UA 规矩，>50MB 的文件用浏览器 UA 下会 403。
+            map[Api.PanKind.Baidu] = new Profile
+            {
+                Kind = Api.PanKind.Baidu,
+                ApiUserAgent = BaiduApiUa,
+                DownloadUserAgent = BaiduDownloadUa,
+                Referer = "https://pan.baidu.com/",
+                Origin = "https://pan.baidu.com",
+                Query = Dict(),
+                CommonHeaders = Common("empty", "cors", "same-site", null),
+                ForbiddenHeaders = Set(),
+                UseOpenSsl = false,
+            };
+
             return map;
         }
+
+        /// <summary>
+        /// 百度网盘的取链 UA（网页版 Chrome 身份）。
+        /// </summary>
+        /// <remarks>
+        /// 取链走的是 pan.baidu.com 的网页 API（share/list、sharedownload、xpan/*），
+        /// 这些接口按**浏览器会话**判定，UA 必须是常规桌面浏览器。
+        /// </remarks>
+        public const string BaiduApiUa =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+        /// <summary>
+        /// 百度网盘的下载直链 UA。
+        /// </summary>
+        /// <remarks>
+        /// 🚨 必须是 <c>pan.baidu.com</c>，不能是浏览器 UA：
+        /// refs/LinkSwift 的原文明确写着「此服务直接访问超过 50MB 文件的直链会导致服务器回报 403，
+        /// 如需访问，请修改用户代理(UA)为 "pan.baidu.com"」。
+        /// 也就是说 &gt;50MB 的文件用浏览器 UA 下会直接 403，而取链时用浏览器 UA 才拿得到 dlink
+        /// —— **取链与下载必须用两套 UA**，这是百度独有的规矩。
+        /// </remarks>
+        public const string BaiduDownloadUa = "pan.baidu.com";
 
         private static IDictionary<string, string> Common(
             string dest, string mode, string site, string secChUa)

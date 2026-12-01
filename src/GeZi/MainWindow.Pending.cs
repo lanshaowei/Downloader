@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -1965,7 +1966,7 @@ namespace GeZi
                 //   ⇒ 只有**阿里/迅雷**才走 provider；UC 必须和夸克一样走 QuarkClient。
                 //   ⚠️ 这条在 AGENTS.md 里写过（「UC 不是其他网盘，判据必须用 UsesProvider」），
                 //      我当时没查记忆，又踩了一遍。
-                if (!p.FromShare && (p.PanKind == 2 || p.PanKind == 3))
+                if (!p.FromShare && (p.PanKind == 2 || p.PanKind == 3 || p.PanKind == 4))
                 {
                     return await RefreshOwnLinkForPendingAsync(
                         (PanKind)p.PanKind, p.Fid, p.Token, ct).ConfigureAwait(false);
@@ -2189,8 +2190,18 @@ namespace GeZi
         private string PendingDownloadCookie(PanKind kind, QuarkClient quarkClient)
         {
             // 阿里 / 迅雷：OSS 预签名直链不需要 Cookie，带了反而可能被判非法。
-            if (kind != PanKind.Quark && kind != PanKind.Uc)
+            if (kind != PanKind.Quark && kind != PanKind.Uc && kind != PanKind.Baidu)
                 return "";
+
+            // 百度：直链必须带 BDUSS（d.pcs.baidu.com 的鉴权靠它），
+            // 且下载 UA 必须是 pan.baidu.com —— 续传路径同样要遵守，
+            // 否则会出现「新建任务能下、重启后续传 403」的分裂症状。
+            if (kind == PanKind.Baidu)
+            {
+                if (_settings != null && !string.IsNullOrEmpty(_settings.BaiduCookie))
+                    return _settings.BaiduCookie;
+                return "";
+            }
 
             // 夸克 / UC：优先用**同一家**活客户端的新鲜 Cookie。
             if (quarkClient != null

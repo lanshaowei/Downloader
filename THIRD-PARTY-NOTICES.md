@@ -7,6 +7,10 @@
 > 版权归 **Yi Yuan** 所有（Copyright (C) 2026 Yi Yuan）。
 > 下列第三方组件的许可证均与 AGPL-3.0 **兼容**（Apache-2.0 是宽松许可，
 > 允许被 AGPL-3.0 项目包含）。
+>
+> 📌 **本仓库是 [huaotem-bot/GeZi-downloader](https://github.com/huaotem-bot/GeZi-downloader) 的衍生分支。**
+> 上游项目的著作权与版权声明完整保留；本分支新增的百度网盘实现与相关改动
+> 同样以 AGPL-3.0 发布，作者为 **lanshaowei**。
 
 ---
 
@@ -81,9 +85,70 @@
 以下项目/资料在开发过程中被**阅读参考**（用于对标设计、验证思路），
 **未复制其源代码**，故不构成本项目的代码依赖。在此致谢：
 
-- `H1d3rOne/QuarkDownloader`（MIT）—— 参考了客户端伪装 UA 的取值方式与直链导出命令格式。
-- 通用下载器（aria2 / curl / wget2 等）—— 阅读其文档，对标分片调度与并发策略。
-- 其他同类下载器 —— 仅阅读其 README / 公开文档进行功能对标。
+| 参考对象 | 许可证 | 参考内容 |
+|---|---|---|
+| **[huaotem-bot/GeZi-downloader](https://github.com/huaotem-bot/GeZi-downloader)**（原作者 Yi Yuan / 七十鸽） | AGPL-3.0 | **上游项目**：整体架构、UI、下载引擎、多网盘 Provider 的骨架。本仓库为其衍生分支，新增部分以 AGPL-3.0 发布 |
+| **[LinkSwift](https://github.com/hmjz100/LinkSwift)** | AGPL-3.0 | 百度网盘整体协议：PCS 直链、免转存取链、直链下载 UA 规则、分享短码形态（详见 §5.1） |
+| **[wenxi / 文析助手](https://github.com/z7786/wenxi)** | AGPL-3.0 | 阿里云盘设备会话签名（secp256k1）、分享列目录与转存路径、迅雷协议常量与登录流程 |
+| **[YunX / 云析](https://github.com/CYQawa/YunX)** | AGPL-3.0 | 迅雷接口路径与错误处理、下载引擎的弹性分块调度与慢连接抢占 |
+| **[网盘直链下载助手](https://github.com/syhyz1990/baiduyun)** | AGPL-3.0-or-later | 油猴脚本，网盘直链获取思路的上游源头（LinkSwift 即基于它修改） |
+| **[H1d3rOne/QuarkDownloader](https://github.com/H1d3rOne/QuarkDownloader)** | 见其仓库声明 | 客户端伪装 UA 的取值方式与直链导出命令格式 |
+| 百度网盘官方 Web API 与分享页前端 JS | 服务方专有 | 真机对照时的参数集权威来源（`/share/list` 双形态、`fid_list` 纯数字数组、`extra.sekey` 有无规则） |
+| 通用下载器（aria2 / curl / wget2 等） | 各自许可 | 仅阅读其文档，对标分片调度与并发策略 |
+| 其他同类下载器 | 各自许可 | 仅阅读其 README / 公开文档进行功能对标 |
+
+### 5.1 百度网盘协议的实现来源（与 LinkSwift 为同许可，需单独说明）
+
+- **项目**：[LinkSwift](https://github.com/hmjz100/LinkSwift)
+- **许可证**：AGPL-3.0
+- **关系**：本项目与 LinkSwift **同许可**（AGPL-3.0），因此在 AGPL-3.0 的前提下可以合法复用。
+
+本项目的**百度网盘**实现（`src/GeZi.Providers/Baidu/`）在**协议层面**参照了
+LinkSwift 的百度实现，具体对齐了以下内容（属于「接口协议」而非「代码」）：
+
+| 对齐项 | 说明 |
+|---|---|
+| 直链接口 | `/rest/2.0/xpan/multimedia?method=filemetas&dlink=1` 的用法与返回字段（`dlink`/`md5`/`size`） |
+| 免转存取链 | `/share/tplconfig`（取 `sign`/`timestamp`）+ `/api/sharedownload` 的参数与调用顺序 |
+| 下载 UA 规则 | 直链下载必须用 `pan.baidu.com`（浏览器 UA 会被 403，>50MB 尤其明显） |
+| 分享短码形态 | 链接是 `/s/1{22位}`；分享接口用不带 1 的短码、取链接口用带 1 的短码 |
+
+**未复用**的部分：LinkSwift 是浏览器用户脚本，其取链依赖页面内变量
+（`unsafeWindow.locals.dump()`、Vue 组件 props）与 OAuth `access_token` 授权流程，
+本项目一律**未沿用**，改为纯 HTTP 实现：
+
+- 分享列表：百度公开 Web API `/share/list`（LinkSwift 未覆盖）
+- 提取码校验：`/share/verify`（LinkSwift 未覆盖）
+- 转存与清理：`/share/transfer`、`/api/filemanager?opera=delete`（LinkSwift 未覆盖）
+- 鉴权：BDUSS Cookie（不是 LinkSwift 的 OAuth access_token）
+- 目录定位：用**路径**而不是 LinkSwift 的页面变量
+
+本项目为独立实现，代码结构、错误处理、并发与清理策略均按 GeZi 自身架构编写。
+
+**2026-11-30 真机校正**：用真实登录态在 pan.baidu.com 上逐个打接口后发现两处与
+LinkSwift / 公开资料不一致的地方，已按实测结果修正（**修正的是端点路径与响应结构，
+不涉及 LinkSwift 的代码**）：
+
+| 项 | 原先（错误） | 实测后（正确） | 依据 |
+|---|---|---|---|
+| bdstoken 接口 | `/api/templatevariable` | `/api/gettemplatevariable` | 前者实测 **HTTP 404** |
+| 响应字段位置 | `data.bdstoken` | `result.bdstoken`（`data` 结构仍兼容） | 真实响应 `{"errno":0,"result":{…}}` |
+
+**2026-12-01 真机重校（分享链路整体替换）**：进一步在真实账号上逐端点对照后发现，
+分享相关的端点与参数约定已经换代，已按实测结果重写（同样**只对齐协议、不复制代码**）：
+
+| 项 | 原先（已被淘汰） | 实测后（现行） | 依据 |
+|---|---|---|---|
+| 分享会话入口 | `POST /share/init?surl=` | `GET /share/list?shorturl={22位}&root=1` | `share/init` 同源 fetch 直接 **"Failed to fetch"**（风控硬拦），现代前端 JS 里也已搜不到该端点 |
+| 列子目录 | `uk`+`shareid`+`dir`+`root=1` | `uk`+`shareid`+`dir`+`is_from_web=true`，**不带 root** | 官方分享页真实请求；带 root 只会退回根目录列表 |
+| 提取码校验 | `/share/init` 返回 `randsk` | `POST /share/verify?surl={22位}` 返回 `randsk` | `/share/verify` 实测在线（errno 0 / -12 / 105） |
+| `fid_list` 格式 | `[{"fs_id":123}]` | `[123]`（纯数字数组） | 官方前端 `JSON.stringify(fidlist)`；发对象数组服务端回 errno 2 |
+| `extra.sekey` | 无条件带上 | **无提取码时完全不带** | 官方前端在无提取码时不发该字段 |
+| 响应体解压 | HttpClient 自动解压 | 手动解压，解不开按原文用 | 百度风控页带 `Content-Encoding: gzip` 但正文非 gzip，自动解压抛"解码时找到无效数据"并盖掉真实 403 |
+
+未从 LinkSwift 复用的部分同样保持不复用。
+
+本项目为独立实现，代码结构、错误处理、并发与清理策略均按 GeZi 自身架构编写。
 
 > ⚠️ 上述项目中包含 **GPL-2.0 / AGPL-3.0** 等强传染性许可的软件。
 > 本项目**仅阅读其公开文档与思路，未复制任何源代码**，

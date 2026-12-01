@@ -1,5 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
+// 本文件经衍生分支（lanshaowei / 2026-12-01）修改：新增百度网盘支持及相关修复。
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -188,8 +189,10 @@ namespace GeZi
             foreach (var it in FavoriteStore.GetAll())
             {
                 if (it == null || string.IsNullOrEmpty(it.ShareId)) continue;
-                // 只探我们真的能构造出客户端的四家；别的（将来新增的）宁可不显示标签。
-                if (it.PanKind < (int)PanKind.Quark || it.PanKind > (int)PanKind.Xunlei) continue;
+                // 只探我们真的能构造出客户端的几家；别的（将来新增的）宁可不显示标签。
+                // ⚠️ 上界必须是**百度**（PanKind.Baidu = 4）：写成迅雷(3)会把百度的
+                //    收藏条目整条跳过 —— 收藏了却看不到。
+                if (it.PanKind < (int)PanKind.Quark || it.PanKind > (int)PanKind.Baidu) continue;
                 string key = FavoriteStore.ValidityKey(it.PanKind, it.ShareId);
                 if (!groups.ContainsKey(key))
                 {
@@ -812,9 +815,14 @@ namespace GeZi
                 case PanKind.Uc: host = "drive.uc.cn"; break;
                 case PanKind.Aliyun: host = "www.aliyundrive.com"; break;
                 case PanKind.Xunlei: host = "pan.xunlei.com"; break;
+                case PanKind.Baidu: host = "pan.baidu.com"; break;
                 default: host = "pan.quark.cn"; break;
             }
-            string url = "https://" + host + "/s/" + shareId;
+            // 百度网盘的分享短码在链接里是「1 + 22 位」，
+            // 而我们内部存的是**去掉 1** 之后那 22 位（与 share/init 的 surl 一致），
+            // 所以拼链接时要把 1 补回去，否则打开是 404。
+            string idPart = kind == PanKind.Baidu ? "1" + shareId : shareId;
+            string url = "https://" + host + "/s/" + idPart;
             if (!string.IsNullOrEmpty(startFid) && startFid != "0")
                 url += "/" + startFid;
             return url;
