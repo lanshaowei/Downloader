@@ -69,4 +69,7 @@ jobs:
         with:
           name: GeZi-release
           path: artifacts/**
-        if-no-files-found: error
+          # ⚠️ 必须写在 `with:` 里面。写在与 `with:` 同级时 GitHub 会判定
+          #    「Invalid workflow file: Unexpected value 'if-no-files-found'」，
+          #    整个工作流直接不成立 —— 上游的 build.yml 就是踩了这个坑。
+          if-no-files-found: error
