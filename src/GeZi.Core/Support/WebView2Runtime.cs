@@ -253,5 +253,121 @@ namespace GeZi.Core.Support
             }
             catch { }
         }
+
+        /// <summary>
+        /// 某个网盘的**固定** profile 目录名（不含路径）。
+        /// <para>
+        /// 例：<c>baidu</c> → <c>profile-baidu</c>。
+        /// </para>
+        /// <para>
+        /// 🚨 2026-12-01 新增：登录窗口用它来定位「这家网盘的内嵌浏览器资料目录」，
+        /// 以便在「登新账号」/「删除账号」时把旧会话彻底清掉。
+        /// </para>
+        /// </summary>
+        public static string ProfileFolderName(string profileKey)
+        {
+            if (string.IsNullOrWhiteSpace(profileKey))
+                return "";
+            // 与 CreateIsolatedDataFolder 的过滤规则保持一致（只留字母数字、转小写）。
+            var sb = new System.Text.StringBuilder();
+            foreach (char c in profileKey)
+            {
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+                    sb.Append(char.ToLowerInvariant(c));
+            }
+            if (sb.Length == 0)
+                return "";
+            return "profile-" + sb.ToString();
+        }
+
+        /// <summary>
+        /// 某个网盘的内嵌浏览器资料目录（完整路径）。
+        /// <para>
+        /// 与 <see cref="CreateIsolatedDataFolder"/> 用的是**同一套三级回退**，
+        /// 但**不创建目录** —— 调用方只想知道「路径在哪」时用它。
+        /// </para>
+        /// </summary>
+        public static string GetProfileFolder(string profileKey)
+        {
+            string name = ProfileFolderName(profileKey);
+            if (string.IsNullOrEmpty(name))
+                return null;
+
+            var candidates = new System.Collections.Generic.List<string>();
+            try
+            {
+                candidates.Add(System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "GeZi", "webview2", name));
+            }
+            catch { }
+            try
+            {
+                candidates.Add(System.IO.Path.Combine(
+                    System.IO.Path.GetTempPath(), "GeZi-webview2", name));
+            }
+            catch { }
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                if (!string.IsNullOrEmpty(baseDir))
+                    candidates.Add(System.IO.Path.Combine(baseDir, "webview2-data", name));
+            }
+            catch { }
+
+            // 只返回**已经存在**的那个 —— 存在的才是真正被用过的。
+            // （不存在就说明这家没建过 profile，没有会话可清。）
+            foreach (var d in candidates)
+            {
+                try
+                {
+                    if (System.IO.Directory.Exists(d))
+                        return d;
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 彻底清掉某个网盘内嵌浏览器里的**旧登录会话**。
+        /// <para>
+        /// 🚨 2026-12-01 新增（用户报「删除账号后重新添加，浏览器直接认出缓存里的旧账号，
+        /// 没法加第二个账号」）。
+        /// </para>
+        /// <para>
+        /// <b>为什么必须删整个目录而不是只清 Cookie：</b>
+        /// 内嵌浏览器的资料目录里除了 Cookie 还有 IndexedDB / Local Storage /
+        /// Service Worker / Device Bound Session 等一堆状态。
+        /// 百度把登录态同时写在多个域下（<c>.baidu.com</c> / <c>passport.baidu.com</c> /
+        /// <c>pan.baidu.com</c> / <c>pcs.baidu.com</c>），
+        /// 只清 Cookie 的话残留的令牌仍可能让服务端认成登录态。
+        /// 删目录 = 整块端掉，下一次开窗口就是全新浏览器。
+        /// </para>
+        /// <para>
+        /// ⚠️ 只动**内嵌浏览器自己的**资料目录，软件里已保存的账号凭证一个字都不动，
+        /// 所以「切回旧账号」不受影响。
+        /// </para>
+        /// </summary>
+        /// <returns>确实清掉了东西返回 true；本来就没有会话、或被占用清不掉返回 false。</returns>
+        public static bool ClearProfileSession(string profileKey)
+        {
+            string dir = GetProfileFolder(profileKey);
+            if (string.IsNullOrEmpty(dir))
+                return false;
+            try
+            {
+                if (!System.IO.Directory.Exists(dir))
+                    return false;
+                // 目录可能被 WebView2 的浏览器进程占着（登录窗口刚关时常见）。
+                // 删不掉不是致命错误 —— 调用方接着走「清浏览数据」那条路。
+                System.IO.Directory.Delete(dir, true);
+                return !System.IO.Directory.Exists(dir);
+            }
+            catch
+            {
+                return false;
+            }
+        }
     }
 }

@@ -1415,6 +1415,33 @@ namespace GeZi
                 if (AccountStore.Remove(acc.PanKind, acc.Key, out removeError))
                 {
                     Log("已删除本机保存的账号「" + acc.DisplayName + "」");
+
+                    // 🚨🚨 2026-12-01（用户报「删除账户后重新添加，浏览器直接识别了
+                    //   缓存当中的那个账号，无法添加其他账号」）：
+                    //   删档案只删了「软件里保存的这份登录信息」，
+                    //   但**内嵌浏览器里的会话一点没动** ——
+                    //   实测 profile-baidu 里还躺着 29 条百度 Cookie
+                    //   （BDUSS / BDUSS_BFESS / PTOKEN / UBI / STOKEN，跨四个域）。
+                    //   于是用户「删掉再添加」时，浏览器一打开就被服务端认成登录态，
+                    //   直接把已经删掉的那个旧账号带出来 —— 看着像"删了没删掉"。
+                    //
+                    //   ⇒ 删账号时把**这家网盘的内嵌浏览器资料目录**一起清掉。
+                    //   只动浏览器自己的目录，其它网盘、以及软件里已保存的其它账号
+                    //   （accounts/xxx/*.xml）都不受影响。
+                    try
+                    {
+                        var kind = (PanKind)acc.PanKind;
+                        if (WebView2Runtime.ClearProfileSession(kind.ToString()))
+                        {
+                            Log("已同时清除内嵌浏览器中" + kind.ToString() + "的旧登录会话。");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // 清不掉不是致命错误：登录窗口在「新账号模式」下还会再清一次。
+                        LogDetail("清除内嵌浏览器旧会话失败：" + ex.Message);
+                    }
+
                     // 删的是当前账号 → 把配置里的 Cookie 一起清掉，否则"账号还在"
                     if (isCurrent)
                     {

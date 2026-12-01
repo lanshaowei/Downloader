@@ -269,6 +269,34 @@ namespace GeZi
         {
             try
             {
+                // 🚨🚨 2026-12-01（用户报「删除账号后重新添加，浏览器直接认出缓存里的旧账号，
+                //   没法加第二个账号」）：
+                //   根因是内嵌浏览器的资料目录**按网盘固定**（profile-baidu），
+                //   上一次登录留下的会话一直在里面 —— 实测里面有 29 条百度 Cookie
+                //   （BDUSS / BDUSS_BFESS / PTOKEN / UBI / STOKEN，跨 .baidu.com、
+                //   passport.baidu.com、pan.baidu.com、pcs.baidu.com 四个域）。
+                //   删账号只删了「软件里保存的档案」，浏览器里的会话一点没动，
+                //   于是页面一打开服务端就认成登录态，直接把旧账号带出来。
+                //
+                //   修法：**先把整个资料目录删掉**再建浏览器环境 ——
+                //   下一个窗口就是全新浏览器，没有任何旧会话残留。
+                //   ⚠️ 只动内嵌浏览器自己的目录，软件里已保存的账号凭证一个字都不动，
+                //      所以「切回旧账号」照常可用。
+                if (_clearSessionOnStart)
+                {
+                    try
+                    {
+                        if (WebView2Runtime.ClearProfileSession(_kind.ToString()))
+                        {
+                            _log?.Invoke("[登录] 已清除内嵌浏览器的旧会话（新账号模式）");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _log?.Invoke("[登录] 清除内嵌浏览器旧会话失败（继续打开）：" + ex.Message);
+                    }
+                }
+
                 // 独立的用户数据目录：不污染本机 Edge 的配置与会话。
                 // 按网盘固定（profile-aliyun / -xunlei / -quark / -uc）：
                 // 同一家再次登录时能复用上一次的会话，不用每次重新扫码/输密码。

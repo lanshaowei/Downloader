@@ -160,13 +160,16 @@ namespace GeZi
                         capturedToken = tok;
                     },
                     msg => LogDetail(msg),
-                    // 🚨🚨🚨 这里**必须**是 false，绝对不能传 true！
+                    // 🚨🚨🚨 这里**必须**保留会话，绝对不能清！
                     //   自动续期的原理正是「profile 里的老会话还活着 →
                     //   重开一次窗口页面自己就登好了 → 读 localStorage 拿到新令牌」。
                     //   一旦清了 Cookie，这个机制会 100% 失效，
                     //   用户会看到「凭证已保存」但阿里一直用不了，且无法自动恢复。
                     //   （2026-11-03 加参数时特意显式写出来，防止以后有人顺手改成 true。）
-                    clearSessionOnStart: false);
+                    //   2026-12-01：改成引用策略常量 —— 语义仍然写死为 false，
+                    //   但「为什么不能改」的理由跟着常量一起留在 Core 里，
+                    //   以后有人想改，得先改 WebLoginSessionPolicy 并看到那里的警告。
+                    clearSessionOnStart: WebLoginSessionPolicy.KeepSessionForRenewal(PanKind.Aliyun));
 
                 // ⚠️ 必须放到虚拟屏幕之外，不能 Hide / 最小化 / 设 Opacity：
                 //    WebView2 是 HwndHost，窗口不可见时它不渲染、也不执行脚本。

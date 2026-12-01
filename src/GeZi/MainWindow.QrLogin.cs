@@ -206,8 +206,9 @@ namespace GeZi
                         Log("UC网盘 内嵌登录成功，凭证已保存。");
                         RefreshUcRuntimeStatus();
                     },
-                    // 点「登录账号」= 用户要登新账号 → 打开前先清 Cookie
-                    msg => LogDetail(msg), clearSessionOnStart: true)
+                    // 点「登录账号」= 用户要登新账号 → 打开前先清会话
+                    msg => LogDetail(msg),
+                    clearSessionOnStart: WebLoginSessionPolicy.ClearOnStartForNewAccount(PanKind.Uc))
                 {
                     Owner = this,
                 };
@@ -298,9 +299,17 @@ namespace GeZi
                         Log("百度网盘 内嵌登录成功，凭证已保存。");
                     },
                     msg => LogDetail(msg),
-                    // 卡片上的「内嵌登录」不清 Cookie —— 内嵌浏览器 profile 里已有的
-                    // 百度会话可以直接复用，省得每次都重新扫码。
-                    clearSessionOnStart: false)
+                    // 🚨 2026-12-01：原来这里写死 clearSessionOnStart: false
+                    //   （当时的想法是"内嵌浏览器 profile 里已有的百度会话可以直接复用，
+                    //   省得每次都重新扫码"）。
+                    //   但百度是**唯一**这么写的一家，于是成了唯一的坏掉的那家：
+                    //   实测 profile-baidu 里躺着 29 条百度 Cookie（BDUSS/BDUSS_BFESS/
+                    //   PTOKEN/UBI/STOKEN，跨四个域），删掉账号后浏览器里的会话一点没动，
+                    //   页面一打开就被服务端认成登录态，直接把旧账号带出来 ——
+                    //   用户报「删除账户重新添加，浏览器直接识别了缓存当中的那个账号，
+                    //   无法添加其他账号」。
+                    //   现在统一走策略（见 WebLoginSessionPolicy），各家一致。
+                    clearSessionOnStart: WebLoginSessionPolicy.ClearOnStartForNewAccount(PanKind.Baidu))
                 {
                     Owner = this,
                 };
@@ -458,8 +467,9 @@ namespace GeZi
                             Log(PanUrlParser.DisplayNameOf(kind) + " 内嵌注册完成，已自动登录。");
                         }
                     },
-                    // 注册必然是新账号 → 打开前先清 Cookie
-                    msg => LogDetail(msg), clearSessionOnStart: true,
+                    // 注册必然是新账号 → 打开前先清会话
+                    msg => LogDetail(msg),
+                    clearSessionOnStart: WebLoginSessionPolicy.ClearOnStartForNewAccount(kind),
                     // 🚨 2026-11-04 用户要求：注册要打开**指定的分享链接**，不是网盘首页。
                     //   三处共用 RegisterUrlFor，改那一处即改全部。
                     startUrl: RegisterUrlFor(kind))
@@ -561,8 +571,9 @@ namespace GeZi
                         _ = ApplyLoginAsync(cookie, PanKind.Quark);
                         Log("夸克网盘 内嵌登录成功，凭证已保存。");
                     },
-                    // 点「登录账号」= 用户要登新账号 → 打开前先清 Cookie
-                    msg => LogDetail(msg), clearSessionOnStart: true)
+                    // 点「登录账号」= 用户要登新账号 → 打开前先清会话
+                    msg => LogDetail(msg),
+                    clearSessionOnStart: WebLoginSessionPolicy.ClearOnStartForNewAccount(PanKind.Quark))
                 {
                     Owner = this,
                 };
@@ -622,9 +633,10 @@ namespace GeZi
                         // 拿到就立刻设成当前账号，用户不用再点"验证"
                         _ = ApplyProviderLoginAsync(kind, shown);
                     },
-                    // 点「登录账号」= 用户要登新账号 → 打开前先清 Cookie。
+                    // 点「登录账号」= 用户要登新账号 → 打开前先清会话。
                     // 🚨 阿里/迅雷最需要这个：不清的话页面会瞬间跳进已登录首页。
-                    msg => LogDetail(msg), clearSessionOnStart: true)
+                    msg => LogDetail(msg),
+                    clearSessionOnStart: WebLoginSessionPolicy.ClearOnStartForNewAccount(kind))
                 {
                     Owner = this,
                 };

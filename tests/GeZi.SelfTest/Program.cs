@@ -110,6 +110,7 @@ namespace GeZi.SelfTest
                 Run("pan_contract_baidu", BaiduContractTest.Run);
             Run("xunlei_captcha_retry", TestXunleiCaptchaRetry);
                 Run("webview2_runtime", TestWebView2Runtime);
+                Run("web_login_session_policy", TestWebLoginSessionPolicy);
                 Run("uc_cookie_plausible", TestUcCookiePlausible);
                 Run("aliyun_device_signature", TestAliyunDeviceSignature);
                 Run("xunlei_login_protocol", TestXunleiLoginProtocol);
@@ -1111,6 +1112,94 @@ namespace GeZi.SelfTest
             try { WebView2Runtime.TryCleanupFolder(null); WebView2Runtime.TryCleanupFolder(""); }
             catch { cleanupOk = false; }
             Check("wv2.cleanup_null_safe", cleanupOk);
+        }
+
+        /// <summary>
+        /// 内嵌登录的**会话策略**（2026-12-01 新增）。
+        /// <para>
+        /// 用户报「登录过一次百度网盘，删除账户后重新添加，打开浏览器直接识别了
+        /// 缓存当中的那个账号，无法添加其他账号」。
+        /// 实测根因：百度是唯一一家把 <c>clearSessionOnStart</c> 写成 <c>false</c> 的
+        /// （当时想"复用会话省得扫码"），而内嵌浏览器的 profile 目录按网盘固定，
+        /// 上一次的会话一直留在里面 —— 于是页面一打开就被服务端认成登录态。
+        /// </para>
+        /// <para>
+        /// 这里把「登新账号必须清会话」钉成**跨网盘的无条件不变量**：
+        /// 以后任何一家想开例外，自测立刻红。
+        /// </para>
+        /// </summary>
+        private static void TestWebLoginSessionPolicy()
+        {
+            // ① 登新账号：五家网盘一律清会话（含百度这个当初的例外）
+            foreach (PanKind kind in new[]
+            {
+                PanKind.Quark, PanKind.Uc, PanKind.Aliyun,
+                PanKind.Xunlei, PanKind.Baidu
+            })
+            {
+                Check("wlsession.new_account_clears_" + kind,
+                    WebLoginSessionPolicy.ClearOnStartForNewAccount(kind));
+            }
+
+            // ② 自动续期：必须保留会话（阿里的续期机制就靠它）
+            foreach (PanKind kind in new[]
+            {
+                PanKind.Quark, PanKind.Uc, PanKind.Aliyun,
+                PanKind.Xunlei, PanKind.Baidu
+            })
+            {
+                Check("wlsession.renewal_keeps_" + kind,
+                    !WebLoginSessionPolicy.KeepSessionForRenewal(kind));
+            }
+
+            // ③ profile 目录名：按网盘固定，且只保留字母数字（防路径注入）
+            Check("wlsession.profile_name_baidu",
+                WebView2Runtime.ProfileFolderName("Baidu") == "profile-baidu",
+                WebView2Runtime.ProfileFolderName("Baidu"));
+            Check("wlsession.profile_name_lower",
+                WebView2Runtime.ProfileFolderName("BAIDU") == "profile-baidu");
+            Check("wlsession.profile_name_sanitized",
+                WebView2Runtime.ProfileFolderName("../evil") == "profile-evil",
+                WebView2Runtime.ProfileFolderName("../evil"));
+            Check("wlsession.profile_name_empty",
+                string.IsNullOrEmpty(WebView2Runtime.ProfileFolderName("")));
+            Check("wlsession.profile_name_null",
+                string.IsNullOrEmpty(WebView2Runtime.ProfileFolderName(null)));
+
+            // ④ 清会话：对着一个真实存在的目录做，确认真的整块端掉了
+            string probe = WebView2Runtime.CreateIsolatedDataFolder("gezi-selftest-probe");
+            Check("wlsession.probe_created", probe != null && Directory.Exists(probe));
+            if (probe != null)
+            {
+                // 往里塞一个文件，确认是「整块端掉」而不是只清 Cookie
+                File.WriteAllText(Path.Combine(probe, "marker.txt"), "x");
+                string found = WebView2Runtime.GetProfileFolder("gezi-selftest-probe");
+                Check("wlsession.probe_located", found == probe, found ?? "(null)");
+                bool cleared = WebView2Runtime.ClearProfileSession("gezi-selftest-probe");
+                Check("wlsession.probe_cleared", cleared);
+                Check("wlsession.probe_gone", !Directory.Exists(probe));
+                Check("wlsession.probe_marker_gone",
+                    !File.Exists(Path.Combine(probe, "marker.txt")));
+            }
+
+            // ⑤ 清一个不存在的网盘：不抛、返回 false（幂等）
+            bool noThrow = true;
+            bool r1 = true, r2 = true;
+            try
+            {
+                r1 = WebView2Runtime.ClearProfileSession("gezi-selftest-never-existed");
+                r2 = WebView2Runtime.ClearProfileSession(null);
+            }
+            catch { noThrow = false; }
+            Check("wlsession.clear_missing_no_throw", noThrow);
+            Check("wlsession.clear_missing_false", !r1);
+            Check("wlsession.clear_null_false", !r2);
+
+            // ⑥ 空 key 不能炸
+            bool emptyOk = true;
+            try { WebView2Runtime.GetProfileFolder(""); }
+            catch { emptyOk = false; }
+            Check("wlsession.get_profile_empty_safe", emptyOk);
         }
 
         /// <summary>
