@@ -272,8 +272,19 @@ GET https://pan.baidu.com/rest/2.0/xpan/nas?method=uinfo&app_id=250528&web=1&cha
 4. **「>50MB 必须用 `pan.baidu.com` UA，否则 403」这条规则，在免转存直链上已经失效。**
    同一个 2.58 GB 的**新** dlink，用桌面 Chrome UA 取到了 **HTTP 200**（4.18 MB/s）。
    代码仍保持 `pan.baidu.com`（一样快，且更保险），但别再把它当成硬约束。
-5. **自己网盘的 PCS 直链（`xpan/multimedia?method=filemetas`）用 Cookie 鉴权取不到 dlink**（errno -6 / 9019，
-   需要 OAuth access_token）。⇒ 走自己网盘文件时只能靠**分享**那条免转存链路。
+5. **自己网盘的文件：代码现在用的端点取不到 dlink，但同族另一个端点可以。**
+   - `GET /rest/2.0/xpan/multimedia?method=filemetas&dlink=1`（PCS 家族，代码现在用的）
+     → `{"errno":9019,"errmsg":"need verify"}`，要 OAuth access_token，Cookie 不认；
+   - `GET /rest/2.0/xpan/file?method=filemetas&dlink=1`（同族，Cookie 直接可用）
+     → `{"errno":0,"info":[{"server_filename":"…","size":…,"dlink":"…"}]}`。
+     ⚠️ **数组在 `info` 下，不在 `list` 下** —— 照 `list` 取会解析出 0 条。
+
+   该 dlink 指向 `d.pcs.baidu.com`，**访问时必须 `pan.baidu.com` UA + Cookie + Referer 三者齐全**：
+   缺 Cookie → 403；换浏览器 UA → 403；三者齐全 → HTTP 200，实测 2.56~3.69 MB/s。
+   下载引擎本来就带 Cookie / Referer / UA（`job.Cookie` / `job.Referer` / `job.UserAgent`，
+   百度 profile 里 Referer = `https://pan.baidu.com/`、下载 UA = `pan.baidu.com`），
+   ⇒ **只差「换端点」与「字段名 list→info」两处**，
+   修好后自有网盘文件就能直链下载（当前代码**尚未改**）。
 
 **那「免 VIP 高速」到底能不能实现？**
 
